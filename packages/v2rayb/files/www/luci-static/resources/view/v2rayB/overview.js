@@ -1259,7 +1259,7 @@ return view.extend({
 	render(data) {
 		const pageView = this;
 		const status = parseKeyValues(outputOf(data[0]));
-		const draftPending = status.draft_pending === '1';
+		let draftPending = status.draft_pending === '1';
 		pageView.draftPending = draftPending;
 		const nodes = parseRows(outputOf(data[1]));
 		const sources = parseRows(outputOf(data[2]));
