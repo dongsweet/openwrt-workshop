@@ -88,6 +88,7 @@ const _zh = {
 	'AAAA answers': 'AAAA 记录',
 	'Add proxy node': '添加代理节点',
 	'Add to pending changes': '加入待应用变更',
+	'A subscription with this name already exists.': '已存在同名订阅。',
 	'All through proxy': '全部走代理',
 	'Allow insecure': '允许不安全连接',
 	'ALPN': 'ALPN',
@@ -270,6 +271,7 @@ const _zh = {
 	'Order': '顺序',
 	'Path note': '链路说明',
 	'Pending changes: Save & Apply to activate, or Reset to discard.': '存在待应用的变更：点击“保存并应用”以生效，或点击“重置”放弃。',
+	'Pending changes': '待保存',
 	'Policy': '策略',
 	'Ports': '端口',
 	'Listen': '监听',
@@ -953,7 +955,7 @@ function showNodeModal(view, onSaved, existing) {
 	refresh();
 }
 
-function showSourceModal(existing, onUpdate) {
+function showSourceModal(existing, onSaved) {
 	const nameAttributes = { class: 'cbi-input-text', type: 'text', maxlength: '64', required: true, value: existing ? existing[2] : '' };
 	if (existing)
 		nameAttributes.disabled = true;
@@ -969,26 +971,19 @@ function showSourceModal(existing, onUpdate) {
 			return;
 		}
 		try {
-			const added = await callAddSource(sourceName, url.value, format.value,
-				ipv4Only.checked ? '1' : '0');
-			if (!added || !added.success) {
-				showRequestError(added);
-				return;
-			}
-			const updated = await (onUpdate ? onUpdate(added.source_id) : callSubscriptionUpdateStart(added.source_id));
-			if (!updated || !updated.success) {
-				if (!onUpdate)
-					showRequestError(updated);
-				return;
-			}
+			if (onSaved)
+				await onSaved({
+					name: sourceName,
+					url: url.value,
+					format: format.value,
+					ipv4_only: ipv4Only.checked ? '1' : '0'
+				});
 			ui.hideModal();
-			if (!onUpdate)
-				ui.addNotification(null, E('p', {}, _('Subscription update started.')), 'info');
 		}
 		catch (error) {
 			showRequestError(error);
 		}
-	}}, existing ? _('Save and refresh') : _('Add and fetch'));
+	}}, existing ? _('Update pending changes') : _('Add to pending changes'));
 	const cancel = E('button', { class: 'cbi-button', type: 'button', click: () => ui.hideModal() }, _('Cancel'));
 	ui.showModal(existing ? _('Edit subscription') : _('Add subscription'), [
 		E('div', { class: 'cbi-section' }, [
@@ -1396,8 +1391,11 @@ return view.extend({
 		pageView.tempSequence = 0;
 		pageView.nodeIdMap = {};
 		pageView.profileIdMap = {};
+		pageView.sourceIdMap = {};
 		pageView.localNodeDetails = {};
 		pageView.localProfileDetails = {};
+		pageView.localSourceDetails = {};
+		pageView.dirtySourceIds = {};
 		pageView.nextTempId = function(kind) {
 			this.tempSequence += 1;
 			return '__new_' + kind + '_' + this.tempSequence;
@@ -1407,6 +1405,9 @@ return view.extend({
 		};
 		pageView.resolveProfileId = function(id) {
 			return this.profileIdMap[id] || id;
+		};
+		pageView.resolveSourceId = function(id) {
+			return this.sourceIdMap[id] || id;
 		};
 		pageView.activeProfileDirty = false;
 		pageView.hasLocalChanges = function() {
@@ -1607,19 +1608,7 @@ return view.extend({
 							if (details) notify(details, '');
 							return;
 						}
-						showProfileModal(async profile => {
-							const resolvedId = pageView.resolveProfileId(row[0]);
-							if (!isTempId(row[0])) {
-								const result = await callUpdateProfile(
-									resolvedId, profile.name, pageView.resolveNodeId(profile.node_id),
-									profile.direct_dns, profile.transparent_proxy_ports, profile.bypass_china,
-									profile.use_v2ray_dns, profile.mosdns_enabled, profile.mosdns_domains,
-									profile.mosdns_match_rules, profile.proxy_router_traffic,
-									profile.transparent_proxy_port, profile.probe_enabled,
-									profile.probe_port, profile.engine, profile.force_proxy_domains);
-								if (!result || !result.success)
-									throw new Error((result && (result.error || result.output)) || _('The profile update failed.'));
-							}
+						showProfileModal(profile => {
 							const node = nodes.find(item => item[0] === profile.node_id);
 							const index = profiles.findIndex(item => item[0] === row[0]);
 							if (index >= 0) {
@@ -1627,6 +1616,14 @@ return view.extend({
 								notePendingProfileRow(profiles[index]);
 							}
 							pageView.localProfileDetails[row[0]] = Object.assign({ id: row[0], enabled: row[4] }, profile);
+							if (!isTempId(row[0]))
+								queuePendingOperation(() => callUpdateProfile(
+									pageView.resolveProfileId(row[0]), profile.name, pageView.resolveNodeId(profile.node_id),
+									profile.direct_dns, profile.transparent_proxy_ports, profile.bypass_china,
+									profile.use_v2ray_dns, profile.mosdns_enabled, profile.mosdns_domains,
+									profile.mosdns_match_rules, profile.proxy_router_traffic,
+									profile.transparent_proxy_port, profile.probe_enabled,
+									profile.probe_port, profile.engine, profile.force_proxy_domains), 'profile-update:' + row[0]);
 							refreshProfileTable();
 							refreshProfileCard();
 						}, nodes, {
@@ -1844,17 +1841,35 @@ return view.extend({
 				return result;
 			}).catch(error => { showRequestError(error); return { success: false, error: error }; });
 		}
-		function saveSubscriptionAndStart(sourceId) {
-			return callSources().then(result => {
-				if (result && result.code === 0) {
-					sources.splice(0, sources.length, ...parseRows(outputOf(result)));
-					refreshNodeGroupOptions();
-					refreshSourceTable();
-				}
-				return startSubscriptionUpdate(sourceId);
-			});
+		function onSourceSaved(source, row) {
+			if (!row && sources.some(item => item[1] === 'subscription' && item[2] === source.name))
+				throw new Error(_('A subscription with this name already exists.'));
+			const id = row ? row[0] : pageView.nextTempId('source');
+			const next = row
+				? [ row[0], row[1], source.name, source.url, source.format, row[5], row[6], '', row[8], source.ipv4_only ]
+				: [ id, 'subscription', source.name, source.url, source.format, '1', '', '', '0', source.ipv4_only ];
+			const index = sources.findIndex(item => item[0] === id);
+			if (index >= 0)
+				sources[index] = next;
+			else
+				sources.push(next);
+			pageView.localSourceDetails[id] = Object.assign({ id: id }, source);
+			pageView.dirtySourceIds[id] = true;
+			queuePendingOperation(() => callAddSource(
+				source.name, source.url, source.format, source.ipv4_only
+			).then(added => {
+				if (!added || !added.success)
+					return added;
+				pageView.sourceIdMap[id] = String(added.source_id);
+				return callSubscriptionUpdateStart(added.source_id);
+			}), 'source-save:' + id);
+			refreshNodeGroupOptions();
+			refreshSourceTable();
+			updateLocalChangesNotice();
 		}
 		function sourceStatus(row) {
+			if (pageView.dirtySourceIds[row[0]])
+				return E('span', { class: 'v2rayb-status v2rayb-status-warn' }, _('Pending changes'));
 			if (pageView.subscriptionJobs[row[0]])
 				return E('span', { class: 'v2rayb-status v2rayb-status-warn' }, _('Fetching...'));
 			if (pageView.subscriptionJobErrors[row[0]])
@@ -1869,8 +1884,8 @@ return view.extend({
 				isEnabled(row[9]) ? _('IPv4 only') : _('IPv4 + IPv6'),
 				row[6] || '-', sourceStatus(row),
 				actionCell([
-					editButton(() => showSourceModal(row, startSubscriptionUpdate)),
-					E('button', { class: 'btn cbi-button cbi-button-action', type: 'button', click: async () => {
+					editButton(() => showSourceModal(row, source => onSourceSaved(source, row))),
+					isTempId(row[0]) || pageView.dirtySourceIds[row[0]] ? null : E('button', { class: 'btn cbi-button cbi-button-action', type: 'button', click: async () => {
 						await startSubscriptionUpdate(row[0]);
 					} }, _('Update')),
 					removeButton(async () => {
@@ -1879,12 +1894,14 @@ return view.extend({
 						const index = sources.findIndex(item => item[0] === row[0]);
 						if (index >= 0)
 							sources.splice(index, 1);
-						queuePendingOperation(() => callDeleteSource(row[0]), 'source-delete:' + row[0]);
+						discardPendingOperation('source-save:' + row[0]);
+						if (!isTempId(row[0]))
+							queuePendingOperation(() => callDeleteSource(row[0]), 'source-delete:' + row[0]);
 						refreshNodeGroupOptions();
 						refreshSourceTable();
 						updateLocalChangesNotice();
 					})
-				])
+				].filter(Boolean))
 			]);
 		}
 		function refreshSourceTable() {
@@ -1968,20 +1985,10 @@ return view.extend({
 			profileAddButton.disabled = !enabled;
 			profileAddButton.classList.toggle('disabled', !enabled);
 		}
-		async function onProfileSaved(profile) {
-			const result = await callAddProfile(
-				profile.name, pageView.resolveNodeId(profile.node_id),
-				profile.direct_dns, profile.transparent_proxy_ports,
-				profile.bypass_china, profile.use_v2ray_dns,
-				profile.mosdns_enabled, profile.mosdns_domains,
-				profile.mosdns_match_rules, profile.proxy_router_traffic,
-				profile.transparent_proxy_port, profile.probe_enabled,
-				profile.probe_port, profile.engine, profile.force_proxy_domains);
-			if (!result || !result.success)
-				throw new Error((result && (result.error || result.output)) || _('Creating the profile failed.'));
+		function onProfileSaved(profile) {
 			const node = nodes.find(item => item[0] === profile.node_id);
 			const row = [
-				profile.id || result.profile_id || pageView.nextTempId('profile'), profile.name, profile.engine,
+				profile.id || pageView.nextTempId('profile'), profile.name, profile.engine,
 				node ? node[1] : '', '1', profile.node_id, profile.direct_dns,
 				profile.transparent_proxy_ports, profile.bypass_china,
 				profile.use_v2ray_dns, profile.mosdns_enabled,
@@ -1997,8 +2004,19 @@ return view.extend({
 				profiles.push(row);
 			notePendingProfileRow(row);
 			pageView.localProfileDetails[id] = Object.assign({ id: id, enabled: '1' }, profile);
-			if (result.profile_id && isTempId(id))
-				pageView.profileIdMap[id] = String(result.profile_id);
+			queuePendingOperation(() => callAddProfile(
+				profile.name, pageView.resolveNodeId(profile.node_id),
+				profile.direct_dns, profile.transparent_proxy_ports,
+				profile.bypass_china, profile.use_v2ray_dns,
+				profile.mosdns_enabled, profile.mosdns_domains,
+				profile.mosdns_match_rules, profile.proxy_router_traffic,
+				profile.transparent_proxy_port, profile.probe_enabled,
+				profile.probe_port, profile.engine, profile.force_proxy_domains
+			).then(result => {
+				if (result && result.success && result.profile_id)
+					pageView.profileIdMap[id] = String(result.profile_id);
+				return result;
+			}), 'profile-create:' + id);
 			refreshProfileTable();
 			refreshProfileCard();
 		}
@@ -2048,7 +2066,7 @@ return view.extend({
 				E('h3', {}, _('Subscriptions')),
 				sourceTable,
 				E('div', { class: 'v2rayb-create' }, [
-					E('button', { class: 'cbi-button cbi-button-add', type: 'button', click: () => showSourceModal(null, saveSubscriptionAndStart) }, _('Add subscription'))
+					E('button', { class: 'cbi-button cbi-button-add', type: 'button', click: () => showSourceModal(null, source => onSourceSaved(source, null)) }, _('Add subscription'))
 				])
 			]),
 			E('div', { class: 'cbi-section' }, [

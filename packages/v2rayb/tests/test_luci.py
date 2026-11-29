@@ -34,8 +34,9 @@ def main():
     assert "is_source_name() {" in ctl_source
     assert "订阅名称无效：编码长度不得超过 256 字节" in ctl_source
     assert "const sourceName = name.value.trim();" in view_source
-    assert "callAddSource(sourceName, url.value, format.value," in view_source
-    assert "ipv4Only.checked ? '1' : '0'" in view_source
+    assert "name: sourceName," in view_source
+    assert "url: url.value," in view_source
+    assert "ipv4_only: ipv4Only.checked ? '1' : '0'" in view_source
     translation_block = view_source.split("const _zh = {", 1)[1].split("};", 1)[0]
     translated_keys = set(re.findall(r"^\s*'([^']*)':", translation_block, re.MULTILINE))
     message_keys = set(re.findall(r"_\('([^']*)'\)", view_source))
@@ -270,8 +271,10 @@ def main():
     assert "profile.mosdns_domains, profile.proxy_router_traffic, profile.transparent_proxy_port, profile.probe_enabled, profile.probe_port, profile.force_proxy_domains ]" in view_source
     assert "profile.mosdns_domains, profile.proxy_router_traffic,\n\t\t\t\tprofile.transparent_proxy_port" in view_source
     assert "profile.mosdns_domains, profile.mosdns_match_rules,\n" not in view_source
-    assert "await callUpdateProfile(" in view_source
-    assert "await callAddProfile(" in view_source
+    assert "queuePendingOperation(() => callUpdateProfile(" in view_source
+    assert "queuePendingOperation(() => callAddProfile(" in view_source
+    assert "await callUpdateProfile(" not in view_source
+    assert "await callAddProfile(" not in view_source
     assert "await onSaved(profile)" in view_source
     assert "ui.hideModal();" in view_source
     assert "mosdns_match_rules: mosdnsRules.value.trim()" in view_source
@@ -401,10 +404,26 @@ def main():
         view_source.index("function showProfileModal"):
         view_source.index("return view.extend")
     ]
+    source_modal = view_source[
+        view_source.index("function showSourceModal"):
+        view_source.index("function groupedNodeOptions")
+    ]
     assert "callAddNode(" not in node_modal
     assert "callUpdateNode(" not in node_modal
     assert "callAddProfile(" not in profile_modal
     assert "callUpdateProfile(" not in profile_modal
+    assert "callAddSource(" not in source_modal
+    assert "callSubscriptionUpdateStart(" not in source_modal
+    assert "if (onSaved)" in source_modal
+    assert "_('Update pending changes')" in source_modal
+    assert "_('Add to pending changes')" in source_modal
+    assert "A subscription with this name already exists." in view_source
+    assert "onSourceSaved(source, row)" in view_source
+    assert "onSourceSaved(source, null)" in view_source
+    assert "queuePendingOperation(() => callAddSource(" in view_source
+    assert "'source-save:' + id" in view_source
+    assert "pageView.sourceIdMap[id] = String(added.source_id)" in view_source
+    assert "discardPendingOperation('source-save:' + row[0])" in view_source
     assert "_('Add to pending changes')" in node_modal
     assert "_('Update pending changes')" in node_modal
     assert "pageView.nextTempId('node')" in view_source
