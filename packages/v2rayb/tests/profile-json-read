@@ -17,7 +17,8 @@ for name in (
     "protocol", "server", "port", "direct_dns", "proxy_ports",
     "bypass_china", "use_v2ray_dns", "mosdns_enabled", "mosdns_domains",
     "proxy_router_traffic", "transparent_proxy_port", "probe_enabled",
-    "probe_port", "force_proxy_domains", "engine", "data_json",
+    "probe_port", "force_proxy_domains", "domain_strategy", "apnic_enabled",
+    "engine", "data_json",
 ):
     value = profile.get(name)
     if value is None:

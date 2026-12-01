@@ -34,7 +34,7 @@ export PATH="$TEST_DIR/bin:$PATH"
 ctl="$ROOT/files/usr/libexec/v2rayB/v2rayBctl"
 "$ctl" init-db
 "$ctl" add-source subscription sub https://subscriptions.example.com/api/v1/sub/v2ray auto 1
-"$ctl" add-node hk vless hk2.example.com 443 '{"settings":{"vnext":[{"address":"hk2.example.com","port":443,"users":[{"id":"00000000-0000-0000-0000-000000000000","encryption":"none"}]}]},"streamSettings":{"network":"tcp"}}'
+"$ctl" add-node hk vless hk2.example.com 443 '{"marker":"a=b","settings":{"vnext":[{"address":"hk2.example.com","port":443,"users":[{"id":"00000000-0000-0000-0000-000000000000","encryption":"none"}]}]},"streamSettings":{"network":"tcp"}}'
 "$ctl" add-profile hk-profile 1 >/dev/null
 "$ctl" apply-draft
 if "$ctl" add-profile hk-profile 1 >/dev/null 2>&1; then
@@ -45,6 +45,7 @@ fi
 "$ctl" render-all
 python3 -m json.tool "$TEST_DIR/runtime/active/v2ray.json" >/dev/null
 grep -q '"protocol":"vless"' "$TEST_DIR/runtime/active/v2ray.json"
+grep -q '"marker":"a=b"' "$TEST_DIR/runtime/active/v2ray.json"
 "$ctl" get-v2ray-config | python3 -m json.tool >/dev/null
 "$ctl" status | grep -q '^profile_direct_dns=223.5.5.5:53$'
 "$ctl" dns-settings | grep -q '^subscription_domains=subscriptions.example.com$'
@@ -52,6 +53,8 @@ grep -q '"protocol":"vless"' "$TEST_DIR/runtime/active/v2ray.json"
 "$ctl" status | grep -q '^profile_transparent_proxy_port=12345$'
 "$ctl" status | grep -q '^profile_probe_enabled=1$'
 "$ctl" status | grep -q '^profile_probe_port=12346$'
+"$ctl" status | grep -q '^profile_force_proxy_domains=$'
+"$ctl" status | grep -q '^profile_engine=v2ray$'
 ! "$ctl" status | grep -q '^transparent_proxy_ports='
 grep -q 'qname &.*/mosdns-direct-domains.txt' "$TEST_DIR/runtime/active/mosdns.yaml"
 ! grep -q 'forward_direct' "$TEST_DIR/runtime/active/mosdns.yaml"
@@ -87,23 +90,29 @@ for sources in '192.168.1.300' '192.168.1' '192.168.1.1/33' 'host.example'; do
 done
 "$ctl" apply-draft
 "$ctl" status | grep -q '^bypass_sources4=192.168.101.229/32,10.0.0.0/24$'
+"$ctl" set-profile-policy 1 223.5.5.5:53 '80,443' 1 1 1 'xn--ngstr-lra8j.com' '' 0 12345 1 12346 'services.googleapis.cn example.com' >/dev/null
+"$ctl" apply-draft
 "$ctl" render-all
 grep -q 'set bypass_source4 { type ipv4_addr; flags interval; elements = { 192.168.101.229/32, 10.0.0.0/24 }; }' "$TEST_DIR/runtime/active/nftables.nft"
 awk '
 	/ip saddr @bypass_source4 return/ { bypass = NR }
-	/ip daddr @pass return/ { pass = NR }
-	END { exit !(bypass && pass && bypass < pass) }
+	/ip daddr @force_proxy4 tcp dport/ { force = NR }
+	/tcp dport \{ 80, 443 \} redirect to :12345/ { redirect = NR }
+	END { exit !(bypass && force && redirect && bypass < force && force < redirect) }
 ' "$TEST_DIR/runtime/active/nftables.nft"
+grep -q 'ip saddr @bypass_source4 return' "$TEST_DIR/runtime/active/nftables.nft"
 if command -v nft >/dev/null 2>&1; then
 	nft -c -f "$TEST_DIR/runtime/active/nftables.nft"
 fi
 "$ctl" set-setting bypass_sources4 ''
+"$ctl" set-profile-policy 1 223.5.5.5:53 '80,443' 1 1 1 'xn--ngstr-lra8j.com' '' 0 12345 1 12346 '' >/dev/null
 "$ctl" apply-draft
 "$ctl" render-all
 ! grep -q 'bypass_source4' "$TEST_DIR/runtime/active/nftables.nft"
+! grep -q 'force_proxy4' "$TEST_DIR/runtime/active/nftables.nft"
 
 "$ctl" set-profile-policy 1 223.5.5.5:53 '80,443' 1 1 1 'xn--ngstr-lra8j.com' '' 0 12345 1 12346 'services.googleapis.cn example.com,services.googleapis.cn'
-"$ctl" get-profile 1 | grep -q '^force_proxy_domains=services.googleapis.cn,example.com$'
+"$ctl" get-profile 1 | python3 "$ROOT/tests/profile-json-assert.py" force_proxy_domains services.googleapis.cn,example.com
 for domains in 'example..com' '.example.com' 'example.com.' 'bad/domain'; do
 	if "$ctl" set-profile-policy 1 223.5.5.5:53 '80,443' 1 1 1 'xn--ngstr-lra8j.com' '' 0 12345 1 12346 "$domains" >/dev/null 2>&1; then
 		echo "invalid force proxy domain list unexpectedly accepted: $domains" >&2
@@ -111,7 +120,7 @@ for domains in 'example..com' '.example.com' 'example.com.' 'bad/domain'; do
 	fi
 done
 "$ctl" apply-draft
-"$ctl" get-applied-profile | grep -q 'services.googleapis.cn,example.com$'
+"$ctl" get-applied-profile | grep -q 'services.googleapis.cn,example.com'
 "$ctl" render-all
 grep -q '"sniffing":{"enabled":true,"destOverride":\["http","tls"\],"routeOnly":true}' "$TEST_DIR/runtime/active/v2ray.json"
 grep -q '"domain":\["full:services.googleapis.cn","full:example.com"\],"outboundTag":"proxy"' "$TEST_DIR/runtime/active/v2ray.json"
@@ -169,8 +178,9 @@ second_id="$("$ctl" list-profiles | awk -F '\t' '$2 == "second-profile" { print 
 "$ctl" status | grep -q '^draft_watchdog_restart_engine=0$'
 "$ctl" dns-settings | grep -q '^direct_dns_upstreams=1.1.1.1:53,9.9.9.9:53$'
 "$ctl" render-all
-grep -q 'addr: "udp://1.1.1.1:53"' "$TEST_DIR/runtime/active/mosdns.yaml"
-grep -q 'addr: "udp://9.9.9.9:53"' "$TEST_DIR/runtime/active/mosdns.yaml"
+! grep -q 'addr: "udp://1.1.1.1:53"' "$TEST_DIR/runtime/active/mosdns.yaml"
+! grep -q 'addr: "udp://9.9.9.9:53"' "$TEST_DIR/runtime/active/mosdns.yaml"
+grep -A4 'tag: direct_seq' "$TEST_DIR/runtime/active/mosdns.yaml" | grep -q 'exec: "$forward_proxy"'
 "$ctl" status | grep -q '^direct_dns_upstreams=1.1.1.1:53,9.9.9.9:53$'
 
 "$ctl" update-node 1 hk-updated vless hk3.example.com 8443 '{"settings":{"vnext":[{"address":"hk3.example.com","port":8443,"users":[{"id":"00000000-0000-0000-0000-000000000000","encryption":"none"}]}]},"streamSettings":{"network":"ws"}}' >/dev/null
@@ -230,10 +240,10 @@ printf '%s\n' "$output_chain" | grep -q 'tcp dport { 80, 443, 8080-8443 } redire
 grep -q 'tcp dport { 80, 443, 8080-8443 } redirect to :12345' "$TEST_DIR/runtime/active/nftables.nft"
 "$ctl" dns-settings | grep -q '^dnsmasq_default=127.0.0.1#5353$'
 "$ctl" dns-settings | grep -q '^mosdns_enabled=0$'
-"$ctl" get-profile 1 | grep -q '^mosdns_domains=example.com$'
-"$ctl" get-profile 1 | grep -q '^transparent_proxy_port=12345$'
-"$ctl" get-profile 1 | grep -q '^probe_enabled=1$'
-"$ctl" get-profile 1 | grep -q '^probe_port=12346$'
+"$ctl" get-profile 1 | python3 "$ROOT/tests/profile-json-assert.py" mosdns_domains example.com
+"$ctl" get-profile 1 | python3 "$ROOT/tests/profile-json-assert.py" transparent_proxy_port 12345
+"$ctl" get-profile 1 | python3 "$ROOT/tests/profile-json-assert.py" probe_enabled 1
+"$ctl" get-profile 1 | python3 "$ROOT/tests/profile-json-assert.py" probe_port 12346
 "$ctl" get-profile-rules 1 | grep -q '^regexp:\^cdn\\.example\\.com\$'
 "$ctl" update-profile 1 hk-profile-updated 1 1.1.1.1:53 '80,443,8080-8443' 0 1 0 'example.com' 'regexp:^cdn\.example\.com$' 0 22345 0 22346 >/dev/null
 "$ctl" apply-draft

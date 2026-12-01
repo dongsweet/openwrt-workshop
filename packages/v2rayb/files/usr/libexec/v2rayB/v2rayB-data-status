@@ -1,0 +1,120 @@
+#!/usr/bin/ucode
+
+'use strict';
+
+import { popen } from 'fs';
+
+const fs = require('fs');
+
+const dataRoot = getenv('V2RAYB_DATA_JOB_ROOT') || '/tmp/v2rayB/data-jobs';
+const apnicFile = getenv('V2RAYB_CN_IPV4_FILE') || '/etc/v2rayB/rules/direct_ipv4.txt';
+const apnicBundle = getenv('V2RAYB_CN_IPV4_BUNDLE') || '/usr/share/v2rayB/direct_ipv4.apnic.txt';
+const geoipFile = getenv('V2RAYB_GEOIP_FILE') || '/usr/share/v2ray/geoip.dat';
+const geoipPackage = getenv('V2RAYB_GEOIP_PACKAGE') || 'v2ray-geoip';
+
+function read_file(path) {
+	try {
+		return fs.readfile(path) || '';
+	}
+	catch (e) {
+		return '';
+	}
+}
+
+function file_info(path) {
+	try {
+		return fs.stat(path);
+	}
+	catch (e) {
+		return null;
+	}
+}
+
+function line_count(text) {
+	let count = 0;
+	let lines = split(text, '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let line = replace(lines[i], /^\s+|\s+$/g, '');
+		if (line != '' && substr(line, 0, 1) != '#')
+			count++;
+	}
+	return count;
+}
+
+function command_output(command) {
+	let pipe = popen(command + ' 2>/dev/null', 'r');
+	if (!pipe)
+		return '';
+	let output = pipe.read('all') || '';
+	pipe.close();
+	return replace(output, /^\s+|\s+$/g, '');
+}
+
+function read_job(job_id) {
+	if (!match(job_id, /^[0-9]+-[0-9]+$/))
+		return null;
+	let directory = dataRoot + '/' + job_id;
+	if (!file_info(directory))
+		return null;
+	let rc = replace(read_file(directory + '/rc'), /^\s+|\s+$/g, '');
+	return {
+		job_id: job_id,
+		status: replace(read_file(directory + '/status'), /^\s+|\s+$/g, '') || 'running',
+		stage: replace(read_file(directory + '/stage'), /^\s+|\s+$/g, '') || 'queued',
+		rc: rc || '-',
+		started_at: replace(read_file(directory + '/started_at'), /^\s+|\s+$/g, '') || '-',
+		finished_at: replace(read_file(directory + '/finished_at'), /^\s+|\s+$/g, '') || '-',
+		output: replace(read_file(directory + '/output'), /^\s+|\s+$/g, ''),
+		error: replace(read_file(directory + '/error'), /^\s+|\s+$/g, '')
+	};
+}
+
+function data_status() {
+	let apnic = file_info(apnicFile);
+	let apnic_text = read_file(apnicFile);
+	let source = '';
+	let lines = split(apnic_text, '\n');
+	for (let i = 0; i < length(lines); i++) {
+		if (substr(lines[i], 0, 10) == '# Source: ')
+			source = substr(lines[i], 10);
+	}
+	let package_line = command_output('apk list -I ' + geoipPackage);
+	let package_version = '';
+	if (package_line != '') {
+		let fields = split(package_line, ' ');
+		if (length(fields) > 0)
+			package_version = fields[0];
+	}
+	return {
+		apnic: {
+			file: apnicFile,
+			records: line_count(apnic_text),
+			bundled_records: line_count(read_file(apnicBundle)),
+			updated_at: apnic ? apnic.mtime : 0,
+			source: source
+		},
+		geoip: {
+			package: package_version,
+			file: geoipFile,
+			size: file_info(geoipFile)?.size || 0,
+			updated_at: file_info(geoipFile)?.mtime || 0
+		}
+	};
+}
+
+let command = ARGV[0] || 'status';
+if (command == 'status') {
+	print(sprintf('%J\n', data_status()));
+	exit(0);
+}
+if (command == 'job-status') {
+	let job = read_job(ARGV[1] || '');
+	if (!job) {
+		print(sprintf('%J\n', { success: false, error: 'Data update job not found' }));
+		exit(1);
+	}
+	print(sprintf('%J\n', job));
+	exit(0);
+}
+print(sprintf('%J\n', { success: false, error: 'Unsupported data status command' }));
+exit(2);

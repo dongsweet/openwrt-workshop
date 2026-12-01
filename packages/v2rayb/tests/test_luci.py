@@ -275,7 +275,12 @@ def main():
     assert "let draftPending = status.draft_pending === '1';" in view_source
     assert "const draftPending = status.draft_pending === '1';" not in view_source
     assert "draftPending = true;" in view_source
-    assert "profile.mosdns_domains, profile.proxy_router_traffic, profile.transparent_proxy_port, profile.probe_enabled, profile.probe_port, profile.force_proxy_domains ]" in view_source
+    assert "profile.mosdns_domains, profile.proxy_router_traffic, profile.transparent_proxy_port, profile.probe_enabled, profile.probe_port, profile.force_proxy_domains, profile.domain_strategy, profile.apnic_enabled ]" in view_source
+    assert "Domain routing strategy" in view_source
+    assert "APNIC IPv4 prefilter" in view_source
+    assert "Data maintenance" in view_source
+    assert "method: 'data_status'" in view_source
+    assert "method: 'data_update_start'" in view_source
     assert "profile.mosdns_domains, profile.proxy_router_traffic,\n\t\t\t\tprofile.transparent_proxy_port" in view_source
     assert "profile.mosdns_domains, profile.mosdns_match_rules,\n" not in view_source
     assert "queuePendingOperation(() => callUpdateProfile(" in view_source

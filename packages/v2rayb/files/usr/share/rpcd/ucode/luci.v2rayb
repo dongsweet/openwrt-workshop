@@ -95,7 +95,7 @@ function valid_source_name(value) {
 	return length(value) > 0 && length(value) <= 256 && !match(value, /[\t\r\n]/);
 }
 
-function valid_profile_policy(direct_dns, ports, bypass_china, use_v2ray_dns, mosdns_enabled, mosdns_domains, mosdns_match_rules, proxy_router_traffic, transparent_proxy_port, probe_enabled, probe_port, force_proxy_domains) {
+function valid_profile_policy(direct_dns, ports, bypass_china, use_v2ray_dns, mosdns_enabled, mosdns_domains, mosdns_match_rules, proxy_router_traffic, transparent_proxy_port, probe_enabled, probe_port, force_proxy_domains, domain_strategy, apnic_enabled) {
 	if (direct_dns == '' || length(direct_dns) > 255)
 		return 'Invalid direct DNS endpoint';
 	if (ports == '' || length(ports) > 255 ||
@@ -103,6 +103,10 @@ function valid_profile_policy(direct_dns, ports, bypass_china, use_v2ray_dns, mo
 		return 'Invalid transparent proxy port list';
 	if (!match(bypass_china, /^[01]$/))
 		return 'Invalid Bypass China IP value; expected 0 or 1';
+	if (domain_strategy != 'IPIfNonMatch' && domain_strategy != 'IPOnDemand')
+		return 'Invalid domain routing strategy';
+	if (!match(apnic_enabled, /^[01]$/))
+		return 'Invalid APNIC prefilter value; expected 0 or 1';
 	if (!match(use_v2ray_dns, /^[01]$/))
 		return 'Invalid Use V2Ray DNS value; expected 0 or 1';
 	if (force_proxy_domains != '' && use_v2ray_dns != '1')
@@ -459,6 +463,65 @@ const methods = {
 		}
 	},
 
+	data_status: {
+		call: function() {
+			let result = ctl([ 'data-status' ]);
+			if (result.code != 0)
+				return failed(result);
+			try {
+				let status = json(result.output);
+				return (type(status) == 'object')
+					? { success: true, status: status }
+					: { success: false, error: 'Data status could not be read' };
+			}
+			catch (e) {
+				return { success: false, error: 'Data status could not be read' };
+			}
+		}
+	},
+
+	data_update_start: {
+		args: { component: '' },
+		call: function(request) {
+			let component = string_arg(request, 'component');
+			if (component != 'apnic' && component != 'geoip')
+				return { success: false, error: 'Invalid data update component' };
+			let result = ctl([ 'data-update-start', component ]);
+			if (result.code != 0)
+				return failed(result);
+			try {
+				let update = json(result.output);
+				return (type(update) == 'object' && match(update.job_id || '', /^[0-9]+-[0-9]+$/))
+					? { success: true, job_id: update.job_id }
+					: { success: false, error: 'Data update job id could not be read' };
+			}
+			catch (e) {
+				return { success: false, error: 'Data update job id could not be read' };
+			}
+		}
+	},
+
+	data_update_status: {
+		args: { job_id: '' },
+		call: function(request) {
+			let job_id = string_arg(request, 'job_id');
+			if (!match(job_id, /^[0-9]+-[0-9]+$/))
+				return { success: false, error: 'Invalid data update job id' };
+			let result = ctl([ 'data-update-status', job_id ]);
+			if (result.code != 0)
+				return failed(result);
+			try {
+				let status = json(result.output);
+				return (type(status) == 'object')
+					? { success: true, status: status }
+					: { success: false, error: 'Data update status could not be read' };
+			}
+			catch (e) {
+				return { success: false, error: 'Data update status could not be read' };
+			}
+		}
+	},
+
 	apply_draft_start: {
 		call: function() {
 			let result = ctl([ 'apply-draft-start' ]);
@@ -600,7 +663,7 @@ const methods = {
 	},
 
 	add_profile: {
-		args: { name: '', node_id: '', direct_dns: '', transparent_proxy_ports: '', bypass_china: '1', use_v2ray_dns: '1', mosdns_enabled: '1', mosdns_domains: 'xn--ngstr-lra8j.com', mosdns_match_rules: '', proxy_router_traffic: '0', transparent_proxy_port: '12345', probe_enabled: '1', probe_port: '12346', engine: 'v2ray', force_proxy_domains: '' },
+		args: { name: '', node_id: '', direct_dns: '', transparent_proxy_ports: '', bypass_china: '1', use_v2ray_dns: '1', mosdns_enabled: '1', mosdns_domains: 'xn--ngstr-lra8j.com', mosdns_match_rules: '', proxy_router_traffic: '0', transparent_proxy_port: '12345', probe_enabled: '1', probe_port: '12346', engine: 'v2ray', force_proxy_domains: '', domain_strategy: 'IPIfNonMatch', apnic_enabled: '1' },
 		call: function(request) {
 			let name = string_arg(request, 'name');
 			let node_id = string_arg(request, 'node_id');
@@ -616,6 +679,8 @@ const methods = {
 			let probe_enabled = string_arg(request, 'probe_enabled') || '1';
 			let probe_port = string_arg(request, 'probe_port') || '12346';
 			let force_proxy_domains = string_arg(request, 'force_proxy_domains');
+			let domain_strategy = string_arg(request, 'domain_strategy') || 'IPIfNonMatch';
+			let apnic_enabled = string_arg(request, 'apnic_enabled') || '1';
 			let engine = string_arg(request, 'engine') || 'v2ray';
 			if (engine != 'v2ray' && engine != 'xray')
 				return { success: false, error: 'Select a valid proxy engine' };
@@ -625,7 +690,8 @@ const methods = {
 				return { success: false, error: 'Select a valid primary node' };
 			let policy_error = valid_profile_policy(direct_dns, transparent_proxy_ports, bypass_china,
 				use_v2ray_dns, mosdns_enabled, mosdns_domains, mosdns_match_rules,
-				proxy_router_traffic, transparent_proxy_port, probe_enabled, probe_port, force_proxy_domains);
+				proxy_router_traffic, transparent_proxy_port, probe_enabled, probe_port,
+				force_proxy_domains, domain_strategy, apnic_enabled);
 			if (policy_error != null)
 				return { success: false, error: policy_error };
 
@@ -641,7 +707,8 @@ const methods = {
 
 			let result = ctl([ 'add-profile', name, node_id, direct_dns, transparent_proxy_ports, bypass_china,
 				use_v2ray_dns, mosdns_enabled, mosdns_domains, mosdns_match_rules,
-				proxy_router_traffic, transparent_proxy_port, probe_enabled, probe_port, engine, force_proxy_domains ]);
+				proxy_router_traffic, transparent_proxy_port, probe_enabled, probe_port, engine,
+				force_proxy_domains, domain_strategy, apnic_enabled ]);
 			if (result.code != 0)
 				return failed(result);
 
@@ -692,7 +759,7 @@ const methods = {
 	},
 
 	update_profile: {
-		args: { profile_id: '', name: '', node_id: '', direct_dns: '', transparent_proxy_ports: '', bypass_china: '1', use_v2ray_dns: '1', mosdns_enabled: '1', mosdns_domains: 'xn--ngstr-lra8j.com', mosdns_match_rules: '', proxy_router_traffic: '0', transparent_proxy_port: '12345', probe_enabled: '1', probe_port: '12346', engine: 'v2ray', force_proxy_domains: '' },
+		args: { profile_id: '', name: '', node_id: '', direct_dns: '', transparent_proxy_ports: '', bypass_china: '1', use_v2ray_dns: '1', mosdns_enabled: '1', mosdns_domains: 'xn--ngstr-lra8j.com', mosdns_match_rules: '', proxy_router_traffic: '0', transparent_proxy_port: '12345', probe_enabled: '1', probe_port: '12346', engine: 'v2ray', force_proxy_domains: '', domain_strategy: 'IPIfNonMatch', apnic_enabled: '1' },
 		call: function(request) {
 			let profile_id = string_arg(request, 'profile_id');
 			let name = string_arg(request, 'name');
@@ -709,6 +776,8 @@ const methods = {
 			let probe_enabled = string_arg(request, 'probe_enabled') || '1';
 			let probe_port = string_arg(request, 'probe_port') || '12346';
 			let force_proxy_domains = string_arg(request, 'force_proxy_domains');
+			let domain_strategy = string_arg(request, 'domain_strategy') || 'IPIfNonMatch';
+			let apnic_enabled = string_arg(request, 'apnic_enabled') || '1';
 			let engine = string_arg(request, 'engine') || 'v2ray';
 			if (engine != 'v2ray' && engine != 'xray')
 				return { success: false, error: 'Select a valid proxy engine' };
@@ -718,12 +787,14 @@ const methods = {
 				return { success: false, error: 'Invalid profile name' };
 			let policy_error = valid_profile_policy(direct_dns, transparent_proxy_ports, bypass_china,
 				use_v2ray_dns, mosdns_enabled, mosdns_domains, mosdns_match_rules,
-				proxy_router_traffic, transparent_proxy_port, probe_enabled, probe_port, force_proxy_domains);
+				proxy_router_traffic, transparent_proxy_port, probe_enabled, probe_port,
+				force_proxy_domains, domain_strategy, apnic_enabled);
 			if (policy_error != null)
 				return { success: false, error: policy_error };
 			let result = ctl([ 'update-profile', profile_id, name, node_id, direct_dns, transparent_proxy_ports, bypass_china,
 				use_v2ray_dns, mosdns_enabled, mosdns_domains, mosdns_match_rules,
-				proxy_router_traffic, transparent_proxy_port, probe_enabled, probe_port, engine, force_proxy_domains ]);
+				proxy_router_traffic, transparent_proxy_port, probe_enabled, probe_port, engine,
+				force_proxy_domains, domain_strategy, apnic_enabled ]);
 			return result.code == 0 ? { success: true, profile_id: profile_id } : failed(result);
 		}
 	},

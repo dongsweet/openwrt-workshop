@@ -39,7 +39,18 @@ awk '
 	END { exit !(direct && redirect && direct < redirect) }
 ' "$nft_file"
 
-"$ctl" set-profile-policy 1 223.5.5.5:53 '80,443,8080,8443' 0 1 1 'xn--ngstr-lra8j.com' '' 0 12345 1 12346 '' >/dev/null
+"$ctl" set-profile-policy 1 223.5.5.5:53 '80,443,8080,8443' 1 1 1 'xn--ngstr-lra8j.com' '' 0 12345 1 12346 '' IPOnDemand 1 >/dev/null
+"$ctl" apply-draft
+"$ctl" render-all
+grep -q '"domainStrategy":"IPOnDemand"' "$TEST_DIR/runtime/active/v2ray.json"
+grep -q '"dns": {"servers": \["223.5.5.5:53"\]}' "$TEST_DIR/runtime/active/v2ray.json"
+grep -q '1.0.1.0-1.0.1.255' "$nft_file"
+"$ctl" set-profile-policy 1 223.5.5.5:53 '80,443,8080,8443' 1 1 1 'xn--ngstr-lra8j.com' '' 0 12345 1 12346 '' IPOnDemand 0 >/dev/null
+"$ctl" apply-draft
+"$ctl" render-all
+! grep -q '1.0.1.0-1.0.1.255' "$nft_file"
+grep -q 'geoip:cn' "$TEST_DIR/runtime/active/v2ray.json"
+"$ctl" set-profile-policy 1 223.5.5.5:53 '80,443,8080,8443' 0 1 1 'xn--ngstr-lra8j.com' '' 0 12345 1 12346 '' IPIfNonMatch 1 >/dev/null
 "$ctl" apply-draft
 "$ctl" render-all
 ! grep -q '1.0.1.0-1.0.1.255' "$nft_file"

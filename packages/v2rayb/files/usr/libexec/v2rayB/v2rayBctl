@@ -17,6 +17,11 @@ SUBSCRIPTION_DOWNLOADER="${V2RAYB_SUBSCRIPTION_DOWNLOADER:-/usr/libexec/v2rayB/v
 SUBSCRIPTION_DOWNLOAD_USER="${V2RAYB_SUBSCRIPTION_DOWNLOAD_USER:-nobody}"
 SUBSCRIPTION_DOWNLOAD_GROUP="${V2RAYB_SUBSCRIPTION_DOWNLOAD_GROUP:-nogroup}"
 PROFILE_JSON_READER="${V2RAYB_PROFILE_JSON_READER:-/usr/libexec/v2rayB/v2rayB-profile-json-read}"
+DATA_STATUS_TOOL="${V2RAYB_DATA_STATUS_TOOL:-/usr/libexec/v2rayB/v2rayB-data-status}"
+CN_IP_UPDATER="${V2RAYB_CN_IP_UPDATER:-/usr/libexec/v2rayB/v2rayB-cn-ip-update}"
+DATA_JOB_ROOT="$STATE_DIR/data-jobs"
+DATA_ACTIVE_JOB="$STATE_DIR/data-update-active"
+APK_BIN="${V2RAYB_APK_BIN:-apk}"
 SQLITE3="${V2RAYB_SQLITE3:-sqlite3}"
 V2RAY_BIN="${V2RAYB_V2RAY_BIN:-/usr/bin/v2ray}"
 XRAY_BIN="${V2RAYB_XRAY_BIN:-/usr/bin/xray}"
@@ -51,6 +56,10 @@ require_sqlite() {
 
 sql_quote() {
 	printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"
+}
+
+shell_quote() {
+	printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
 
 is_uint() {
@@ -306,6 +315,8 @@ validate_profile_policy() {
 	probe_enabled="${10:-1}"
 	probe_port="${11:-12346}"
 	force_proxy_domains="${12:-}"
+	domain_strategy="${13:-IPIfNonMatch}"
+	apnic_enabled="${14:-1}"
 	validate_dns_endpoint "$direct_dns" || die "invalid profile DNS endpoint"
 	format_ports "$ports" >/dev/null || die "invalid profile transparent proxy port list"
 	case "$bypass_china" in 0|1) ;; *) die "profile bypass_china must be 0 or 1" ;; esac
@@ -327,6 +338,8 @@ validate_profile_policy() {
 	fi
 	validate_mosdns_rules "$mosdns_match_rules" || die "invalid MosDNS match rules"
 	validate_force_proxy_domains "$force_proxy_domains" || die "invalid force proxy domain list"
+	case "$domain_strategy" in IPIfNonMatch|IPOnDemand) ;; *) die "invalid domain routing strategy" ;; esac
+	case "$apnic_enabled" in 0|1) ;; *) die "APNIC bypass must be 0 or 1" ;; esac
 }
 
 db_sql() {
@@ -937,11 +950,14 @@ cmd_set_profile_policy() {
 	probe_enabled="${11:-1}"
 	probe_port="${12:-12346}"
 	force_proxy_domains="${13:-}"
+	domain_strategy="${14:-IPIfNonMatch}"
+	apnic_enabled="${15:-1}"
 	force_proxy_domains="$(normalize_force_proxy_domains "$force_proxy_domains")"
 	is_uint "$profile_id" || die "profile id must be numeric"
 	validate_profile_policy "$direct_dns" "$transparent_proxy_ports" "$bypass_china" \
 		"$use_v2ray_dns" "$mosdns_enabled" "$mosdns_domains" "$mosdns_match_rules" "$proxy_router_traffic" \
-		"$transparent_proxy_port" "$probe_enabled" "$probe_port" "$force_proxy_domains"
+		"$transparent_proxy_port" "$probe_enabled" "$probe_port" "$force_proxy_domains" \
+		"$domain_strategy" "$apnic_enabled"
 	draft_change_begin
 	count="$(db_sql "SELECT COUNT(*) FROM draft_profiles WHERE id=$profile_id;" | tr -d '[:space:]')"
 	[ "$count" = 1 ] || die "profile not found: $profile_id"
@@ -953,10 +969,10 @@ cmd_set_profile_policy() {
 			count="$(db_sql "SELECT COUNT(*) FROM draft_policies WHERE id=$policy_id;" | tr -d '[:space:]')"
 		fi
 		[ "$count" = 1 ] || die "profile policy is missing from both draft and applied configuration"
-		db_sql "UPDATE draft_policies SET direct_dns=$(sql_quote "$direct_dns"), transparent_proxy_ports=$(sql_quote "$transparent_proxy_ports"), transparent_proxy_port=$transparent_proxy_port, probe_enabled=$probe_enabled, probe_port=$probe_port, bypass_china=$bypass_china, use_v2ray_dns=$use_v2ray_dns, mosdns_enabled=$mosdns_enabled, mosdns_domains=$(sql_quote "$mosdns_domains"), mosdns_match_rules=$(sql_quote "$mosdns_match_rules"), proxy_router_traffic=$proxy_router_traffic, force_proxy_domains=$(sql_quote "$force_proxy_domains"), updated_at=CURRENT_TIMESTAMP WHERE id=$policy_id; UPDATE draft_profiles SET policy_id=$policy_id, updated_at=CURRENT_TIMESTAMP WHERE id=$profile_id;"
+		db_sql "UPDATE draft_policies SET direct_dns=$(sql_quote "$direct_dns"), transparent_proxy_ports=$(sql_quote "$transparent_proxy_ports"), transparent_proxy_port=$transparent_proxy_port, probe_enabled=$probe_enabled, probe_port=$probe_port, bypass_china=$bypass_china, use_v2ray_dns=$use_v2ray_dns, mosdns_enabled=$mosdns_enabled, mosdns_domains=$(sql_quote "$mosdns_domains"), mosdns_match_rules=$(sql_quote "$mosdns_match_rules"), proxy_router_traffic=$proxy_router_traffic, force_proxy_domains=$(sql_quote "$force_proxy_domains"), routing_policy_json=json_set(CASE WHEN json_valid(routing_policy_json) THEN routing_policy_json ELSE '{}' END, '$.domain_strategy', $(sql_quote "$domain_strategy"), '$.apnic_enabled', $apnic_enabled), updated_at=CURRENT_TIMESTAMP WHERE id=$policy_id; UPDATE draft_profiles SET policy_id=$policy_id, updated_at=CURRENT_TIMESTAMP WHERE id=$profile_id;"
 	else
 		policy_name="profile-$profile_id"
-		policy_id="$(db_sql "INSERT INTO draft_policies(name, direct_dns, transparent_proxy_ports, transparent_proxy_port, probe_enabled, probe_port, bypass_china, use_v2ray_dns, mosdns_enabled, mosdns_domains, mosdns_match_rules, proxy_router_traffic, force_proxy_domains, updated_at) VALUES($(sql_quote "$policy_name"), $(sql_quote "$direct_dns"), $(sql_quote "$transparent_proxy_ports"), $transparent_proxy_port, $probe_enabled, $probe_port, $bypass_china, $use_v2ray_dns, $mosdns_enabled, $(sql_quote "$mosdns_domains"), $(sql_quote "$mosdns_match_rules"), $proxy_router_traffic, $(sql_quote "$force_proxy_domains"), CURRENT_TIMESTAMP) ON CONFLICT(name) DO UPDATE SET direct_dns=excluded.direct_dns, transparent_proxy_ports=excluded.transparent_proxy_ports, transparent_proxy_port=excluded.transparent_proxy_port, probe_enabled=excluded.probe_enabled, probe_port=excluded.probe_port, bypass_china=excluded.bypass_china, use_v2ray_dns=excluded.use_v2ray_dns, mosdns_enabled=excluded.mosdns_enabled, mosdns_domains=excluded.mosdns_domains, mosdns_match_rules=excluded.mosdns_match_rules, proxy_router_traffic=excluded.proxy_router_traffic, force_proxy_domains=excluded.force_proxy_domains, updated_at=CURRENT_TIMESTAMP; SELECT id FROM draft_policies WHERE name=$(sql_quote "$policy_name");" | sed -n '1p')"
+		policy_id="$(db_sql "INSERT INTO draft_policies(name, direct_dns, transparent_proxy_ports, transparent_proxy_port, probe_enabled, probe_port, bypass_china, use_v2ray_dns, mosdns_enabled, mosdns_domains, mosdns_match_rules, proxy_router_traffic, force_proxy_domains, routing_policy_json, updated_at) VALUES($(sql_quote "$policy_name"), $(sql_quote "$direct_dns"), $(sql_quote "$transparent_proxy_ports"), $transparent_proxy_port, $probe_enabled, $probe_port, $bypass_china, $use_v2ray_dns, $mosdns_enabled, $(sql_quote "$mosdns_domains"), $(sql_quote "$mosdns_match_rules"), $proxy_router_traffic, $(sql_quote "$force_proxy_domains"), json_object('domain_strategy', $(sql_quote "$domain_strategy"), 'apnic_enabled', $apnic_enabled), CURRENT_TIMESTAMP) ON CONFLICT(name) DO UPDATE SET direct_dns=excluded.direct_dns, transparent_proxy_ports=excluded.transparent_proxy_ports, transparent_proxy_port=excluded.transparent_proxy_port, probe_enabled=excluded.probe_enabled, probe_port=excluded.probe_port, bypass_china=excluded.bypass_china, use_v2ray_dns=excluded.use_v2ray_dns, mosdns_enabled=excluded.mosdns_enabled, mosdns_domains=excluded.mosdns_domains, mosdns_match_rules=excluded.mosdns_match_rules, proxy_router_traffic=excluded.proxy_router_traffic, force_proxy_domains=excluded.force_proxy_domains, routing_policy_json=excluded.routing_policy_json, updated_at=CURRENT_TIMESTAMP; SELECT id FROM draft_policies WHERE name=$(sql_quote "$policy_name");" | sed -n '1p')"
 		is_uint "$policy_id" || die "failed to create profile policy"
 		db_sql "UPDATE draft_profiles SET policy_id=$policy_id, updated_at=CURRENT_TIMESTAMP WHERE id=$profile_id;"
 	fi
@@ -980,13 +996,16 @@ cmd_add_profile() {
 	probe_port="${13:-12346}"
 	engine="${14:-v2ray}"
 	force_proxy_domains="${15:-}"
+	domain_strategy="${16:-IPIfNonMatch}"
+	apnic_enabled="${17:-1}"
 	force_proxy_domains="$(normalize_force_proxy_domains "$force_proxy_domains")"
 	is_name "$name" || die "invalid profile name"
 	is_engine "$engine" || die "invalid profile engine: $engine"
 	is_uint "$node_id" || die "node id must be numeric"
 	validate_profile_policy "$direct_dns" "$transparent_proxy_ports" "$bypass_china" \
 		"$use_v2ray_dns" "$mosdns_enabled" "$mosdns_domains" "$mosdns_match_rules" "$proxy_router_traffic" \
-		"$transparent_proxy_port" "$probe_enabled" "$probe_port" "$force_proxy_domains"
+		"$transparent_proxy_port" "$probe_enabled" "$probe_port" "$force_proxy_domains" \
+		"$domain_strategy" "$apnic_enabled"
 	draft_change_begin
 	count="$(db_sql "SELECT COUNT(*) FROM draft_nodes WHERE id=$node_id AND enabled=1;" | tr -d '[:space:]')"
 	[ "$count" = 1 ] || die "node not found or disabled: $node_id"
@@ -997,7 +1016,8 @@ cmd_add_profile() {
 	db_sql "DELETE FROM draft_profile_nodes WHERE profile_id=$profile_id; INSERT INTO draft_profile_nodes(profile_id, node_id, role, priority) VALUES($profile_id, $node_id, 'primary', 0);"
 	cmd_set_profile_policy "$profile_id" "$direct_dns" "$transparent_proxy_ports" "$bypass_china" \
 		"$use_v2ray_dns" "$mosdns_enabled" "$mosdns_domains" "$mosdns_match_rules" "$proxy_router_traffic" \
-		"$transparent_proxy_port" "$probe_enabled" "$probe_port" "$force_proxy_domains"
+		"$transparent_proxy_port" "$probe_enabled" "$probe_port" "$force_proxy_domains" \
+		"$domain_strategy" "$apnic_enabled"
 	set_draft_setting active_profile "$profile_id"
 	draft_change_commit
 	printf '%s\n' "$profile_id"
@@ -1089,10 +1109,13 @@ cmd_update_profile() {
 		probe_enabled="${13:-1}"
 		probe_port="${14:-12346}"
 		force_proxy_domains="${16:-}"
+		domain_strategy="${17:-IPIfNonMatch}"
+		apnic_enabled="${18:-1}"
 		force_proxy_domains="$(normalize_force_proxy_domains "$force_proxy_domains")"
 		validate_profile_policy "$direct_dns" "$transparent_proxy_ports" "$bypass_china" \
 			"$use_v2ray_dns" "$mosdns_enabled" "$mosdns_domains" "$mosdns_match_rules" "$proxy_router_traffic" \
-			"$transparent_proxy_port" "$probe_enabled" "$probe_port" "$force_proxy_domains"
+			"$transparent_proxy_port" "$probe_enabled" "$probe_port" "$force_proxy_domains" \
+			"$domain_strategy" "$apnic_enabled"
 	fi
 	draft_change_begin
 	count="$(db_sql "SELECT COUNT(*) FROM draft_profiles WHERE id=$profile_id;" | tr -d '[:space:]')"
@@ -1112,7 +1135,8 @@ cmd_update_profile() {
 	if [ "$#" -ge 4 ]; then
 		cmd_set_profile_policy "$profile_id" "$direct_dns" "$transparent_proxy_ports" "$bypass_china" \
 			"$use_v2ray_dns" "$mosdns_enabled" "$mosdns_domains" "$mosdns_match_rules" "$proxy_router_traffic" \
-			"$transparent_proxy_port" "$probe_enabled" "$probe_port" "$force_proxy_domains"
+			"$transparent_proxy_port" "$probe_enabled" "$probe_port" "$force_proxy_domains" \
+			"$domain_strategy" "$apnic_enabled"
 	fi
 	draft_change_commit
 	printf '%s\n' "$profile_id"
@@ -1453,6 +1477,127 @@ cmd_apply_draft_start() {
 	printf '%s\n' "$!" > "$APPLY_ACTIVE_JOB/pid" 2>/dev/null || :
 }
 
+data_job_write() {
+	job_dir="$1"
+	key="$2"
+	value="$3"
+	printf '%s\n' "$value" > "$job_dir/$key"
+}
+
+cmd_data_status() {
+	[ -x "$DATA_STATUS_TOOL" ] || die "data status helper is not installed"
+	"$DATA_STATUS_TOOL" status
+}
+
+cmd_data_update_status() {
+	[ -x "$DATA_STATUS_TOOL" ] || die "data status helper is not installed"
+	"$DATA_STATUS_TOOL" job-status "$1"
+}
+
+cmd_data_update_run() {
+	job_dir="$1"
+	component="$2"
+	[ -d "$job_dir" ] || die "data update job directory not found"
+	case "$component" in apnic|geoip) ;; *) die "invalid data update component" ;; esac
+	data_job_write "$job_dir" status running
+	job_rc=0
+	if [ "$component" = apnic ]; then
+		data_job_write "$job_dir" stage apnic-download
+		"$CN_IP_UPDATER" --refresh >> "$job_dir/output" 2>> "$job_dir/error" || job_rc=$?
+	else
+		data_job_write "$job_dir" stage apk-index
+		"$APK_BIN" update >> "$job_dir/output" 2>> "$job_dir/error" || job_rc=$?
+		if [ "$job_rc" -eq 0 ]; then
+			data_job_write "$job_dir" stage geoip-package
+			"$APK_BIN" add --upgrade v2ray-geoip v2ray-geosite >> "$job_dir/output" 2>> "$job_dir/error" || job_rc=$?
+		fi
+		if [ "$job_rc" -eq 0 ]; then
+			data_job_write "$job_dir" stage service-refresh
+			state="$("$0" status 2>/dev/null | sed -n 's/^state=//p' | head -n1)"
+			if [ "$state" = proxy ]; then
+				"$INIT_SCRIPT" restart refresh >> "$job_dir/output" 2>> "$job_dir/error" || job_rc=$?
+			fi
+		fi
+	fi
+	if [ "$job_rc" -eq 0 ]; then
+		data_job_write "$job_dir" stage complete
+		data_job_write "$job_dir" status done
+	else
+		data_job_write "$job_dir" stage failed
+		data_job_write "$job_dir" status failed
+	fi
+	data_job_write "$job_dir" rc "$job_rc"
+	data_job_write "$job_dir" finished_at "$(date '+%Y-%m-%d %H:%M:%S')"
+	return "$job_rc"
+}
+
+cmd_data_update_start() {
+	component="$1"
+	case "$component" in apnic|geoip) ;; *) die "invalid data update component" ;; esac
+	mkdir -p "$DATA_JOB_ROOT" || die "cannot create data update directory"
+	find "$DATA_JOB_ROOT" -mindepth 1 -maxdepth 1 -type d -mmin +1440 -exec rm -rf {} + 2>/dev/null || :
+	if [ -d "$DATA_ACTIVE_JOB" ]; then
+		active_pid="$(sed -n '1p' "$DATA_ACTIVE_JOB/pid" 2>/dev/null || true)"
+		if is_uint "$active_pid" && kill -0 "$active_pid" 2>/dev/null; then
+			die "a data update is already running"
+		fi
+		rm -rf "$DATA_ACTIVE_JOB"
+	fi
+	mkdir "$DATA_ACTIVE_JOB" 2>/dev/null || die "cannot reserve a data update job"
+	job_id="$(date +%s)-$$"
+	job_dir="$DATA_JOB_ROOT/$job_id"
+	if ! mkdir "$job_dir"; then
+		rm -rf "$DATA_ACTIVE_JOB"
+		die "cannot create data update job"
+	fi
+	data_job_write "$DATA_ACTIVE_JOB" job_id "$job_id" || {
+		rm -rf "$DATA_ACTIVE_JOB" "$job_dir"
+		die "cannot record data update job"
+	}
+	data_job_write "$job_dir" status queued || {
+		rm -rf "$DATA_ACTIVE_JOB" "$job_dir"
+		die "cannot record data update job"
+	}
+	data_job_write "$job_dir" stage queued || :
+	data_job_write "$job_dir" started_at "$(date '+%Y-%m-%d %H:%M:%S')" || :
+	: > "$job_dir/output"
+	: > "$job_dir/error"
+	printf '{"job_id":"%s"}\n' "$job_id"
+
+	worker="$STATE_DIR/data-update-$$.sh"
+	{
+		printf '%s\n' '#!/bin/sh'
+		printf '%s\n' 'set -u'
+		printf 'job_dir=%s\n' "$(shell_quote "$job_dir")"
+		printf 'component=%s\n' "$(shell_quote "$component")"
+		cat <<EOF
+"$(shell_quote "$0")" data-update-run "\$job_dir" "\$component" || worker_rc=\$?
+active_job_id="\$(sed -n '1p' "$DATA_ACTIVE_JOB/job_id" 2>/dev/null || true)"
+[ "\$active_job_id" = "$job_id" ] && rm -rf "$DATA_ACTIVE_JOB"
+rm -f "$worker"
+exit "\${worker_rc:-0}"
+EOF
+	} > "$worker" || {
+		rm -rf "$DATA_ACTIVE_JOB" "$job_dir"
+		die "cannot create data update worker"
+	}
+	chmod 755 "$worker" || {
+		rm -rf "$DATA_ACTIVE_JOB" "$job_dir" "$worker"
+		die "cannot prepare data update worker"
+	}
+	if command -v start-stop-daemon >/dev/null 2>&1; then
+		V2RAYB_CN_IP_UPDATER="$CN_IP_UPDATER" V2RAYB_APK_BIN="$APK_BIN" \
+		start-stop-daemon -S -b -x "$worker" -m -p "$DATA_ACTIVE_JOB/pid" || {
+			rm -rf "$DATA_ACTIVE_JOB" "$job_dir" "$worker"
+			die "cannot start data update worker"
+		}
+	else
+		V2RAYB_CN_IP_UPDATER="$CN_IP_UPDATER" V2RAYB_APK_BIN="$APK_BIN" \
+		"$worker" </dev/null >/dev/null 2>&1 &
+		printf '%s\n' "$!" > "$DATA_ACTIVE_JOB/pid"
+	fi
+}
+
 cmd_apply_draft_status() {
 	job_id="$1"
 	case "$job_id" in ''|*[!0-9-]*) die "invalid apply job id" ;; esac
@@ -1507,14 +1652,14 @@ cmd_list_profiles() {
 		nodes_table=draft_nodes
 		policies_table=draft_policies
 	fi
-	db_sql "SELECT p.id || char(9) || p.name || char(9) || p.engine || char(9) || COALESCE(n.name, '') || char(9) || p.enabled || char(9) || COALESCE(pn.node_id, '') || char(9) || COALESCE(pol.direct_dns, '') || char(9) || COALESCE(pol.transparent_proxy_ports, '') || char(9) || COALESCE(pol.bypass_china, 1) || char(9) || COALESCE(pol.use_v2ray_dns, 1) || char(9) || COALESCE(pol.mosdns_enabled, 1) || char(9) || COALESCE(pol.mosdns_domains, '') || char(9) || COALESCE(pol.proxy_router_traffic, 0) || char(9) || COALESCE(pol.transparent_proxy_port, 12345) || char(9) || COALESCE(pol.probe_enabled, 1) || char(9) || COALESCE(pol.probe_port, 12346) || char(9) || COALESCE(pol.force_proxy_domains, '') FROM $profiles_table p LEFT JOIN $profile_nodes_table pn ON pn.profile_id=p.id LEFT JOIN $nodes_table n ON n.id=pn.node_id LEFT JOIN $policies_table pol ON pol.id=p.policy_id ORDER BY p.id;"
+	db_sql "SELECT p.id || char(9) || p.name || char(9) || p.engine || char(9) || COALESCE(n.name, '') || char(9) || p.enabled || char(9) || COALESCE(pn.node_id, '') || char(9) || COALESCE(pol.direct_dns, '') || char(9) || COALESCE(pol.transparent_proxy_ports, '') || char(9) || COALESCE(pol.bypass_china, 1) || char(9) || COALESCE(pol.use_v2ray_dns, 1) || char(9) || COALESCE(pol.mosdns_enabled, 1) || char(9) || COALESCE(pol.mosdns_domains, '') || char(9) || COALESCE(pol.proxy_router_traffic, 0) || char(9) || COALESCE(pol.transparent_proxy_port, 12345) || char(9) || COALESCE(pol.probe_enabled, 1) || char(9) || COALESCE(pol.probe_port, 12346) || char(9) || COALESCE(pol.force_proxy_domains, '') || char(9) || COALESCE(json_extract(CASE WHEN json_valid(pol.routing_policy_json) THEN pol.routing_policy_json ELSE '{}' END, '$.domain_strategy'), 'IPIfNonMatch') || char(9) || COALESCE(json_extract(CASE WHEN json_valid(pol.routing_policy_json) THEN pol.routing_policy_json ELSE '{}' END, '$.apnic_enabled'), 1) FROM $profiles_table p LEFT JOIN $profile_nodes_table pn ON pn.profile_id=p.id LEFT JOIN $nodes_table n ON n.id=pn.node_id LEFT JOIN $policies_table pol ON pol.id=p.policy_id ORDER BY p.id;"
 }
 
 cmd_get_applied_profile() {
 	ensure_db
 	profile_id="$(setting active_profile)"
 	is_uint "$profile_id" || return 0
-	db_sql "SELECT p.id || char(9) || p.name || char(9) || p.engine || char(9) || COALESCE(n.name, '') || char(9) || p.enabled || char(9) || COALESCE(pn.node_id, '') || char(9) || COALESCE(pol.direct_dns, '') || char(9) || COALESCE(pol.transparent_proxy_ports, '') || char(9) || COALESCE(pol.bypass_china, 1) || char(9) || COALESCE(pol.use_v2ray_dns, 1) || char(9) || COALESCE(pol.mosdns_enabled, 1) || char(9) || COALESCE(pol.mosdns_domains, '') || char(9) || COALESCE(pol.proxy_router_traffic, 0) || char(9) || COALESCE(pol.transparent_proxy_port, 12345) || char(9) || COALESCE(pol.probe_enabled, 1) || char(9) || COALESCE(pol.probe_port, 12346) || char(9) || COALESCE(pol.force_proxy_domains, '') FROM profiles p LEFT JOIN profile_nodes pn ON pn.profile_id=p.id LEFT JOIN nodes n ON n.id=pn.node_id LEFT JOIN policies pol ON pol.id=p.policy_id WHERE p.id=$profile_id ORDER BY pn.priority, pn.node_id LIMIT 1;"
+	db_sql "SELECT p.id || char(9) || p.name || char(9) || p.engine || char(9) || COALESCE(n.name, '') || char(9) || p.enabled || char(9) || COALESCE(pn.node_id, '') || char(9) || COALESCE(pol.direct_dns, '') || char(9) || COALESCE(pol.transparent_proxy_ports, '') || char(9) || COALESCE(pol.bypass_china, 1) || char(9) || COALESCE(pol.use_v2ray_dns, 1) || char(9) || COALESCE(pol.mosdns_enabled, 1) || char(9) || COALESCE(pol.mosdns_domains, '') || char(9) || COALESCE(pol.proxy_router_traffic, 0) || char(9) || COALESCE(pol.transparent_proxy_port, 12345) || char(9) || COALESCE(pol.probe_enabled, 1) || char(9) || COALESCE(pol.probe_port, 12346) || char(9) || COALESCE(pol.force_proxy_domains, '') || char(9) || COALESCE(json_extract(CASE WHEN json_valid(pol.routing_policy_json) THEN pol.routing_policy_json ELSE '{}' END, '$.domain_strategy'), 'IPIfNonMatch') || char(9) || COALESCE(json_extract(CASE WHEN json_valid(pol.routing_policy_json) THEN pol.routing_policy_json ELSE '{}' END, '$.apnic_enabled'), 1) FROM profiles p LEFT JOIN profile_nodes pn ON pn.profile_id=p.id LEFT JOIN nodes n ON n.id=pn.node_id LEFT JOIN policies pol ON pol.id=p.policy_id WHERE p.id=$profile_id ORDER BY pn.priority, pn.node_id LIMIT 1;"
 }
 
 cmd_get_profile() {
@@ -1544,6 +1689,8 @@ cmd_get_profile() {
 		'probe_enabled', COALESCE(pol.probe_enabled, 1),
 		'probe_port', COALESCE(pol.probe_port, 12346),
 		'force_proxy_domains', COALESCE(pol.force_proxy_domains, ''),
+		'domain_strategy', COALESCE(json_extract(CASE WHEN json_valid(pol.routing_policy_json) THEN pol.routing_policy_json ELSE '{}' END, '$.domain_strategy'), 'IPIfNonMatch'),
+		'apnic_enabled', COALESCE(json_extract(CASE WHEN json_valid(pol.routing_policy_json) THEN pol.routing_policy_json ELSE '{}' END, '$.apnic_enabled'), 1),
 		'engine', COALESCE(p.engine, 'v2ray')
 	) FROM $profiles_table p
 	LEFT JOIN $profile_nodes_table pn ON pn.profile_id=p.id
@@ -1587,6 +1734,8 @@ active_profile() {
 		'probe_enabled', COALESCE(pol.probe_enabled, 1),
 		'probe_port', COALESCE(pol.probe_port, 12346),
 		'force_proxy_domains', COALESCE(pol.force_proxy_domains, ''),
+		'domain_strategy', COALESCE(json_extract(CASE WHEN json_valid(pol.routing_policy_json) THEN pol.routing_policy_json ELSE '{}' END, '$.domain_strategy'), 'IPIfNonMatch'),
+		'apnic_enabled', COALESCE(json_extract(CASE WHEN json_valid(pol.routing_policy_json) THEN pol.routing_policy_json ELSE '{}' END, '$.apnic_enabled'), 1),
 		'engine', COALESCE(p.engine, 'v2ray'),
 		'data_json', COALESCE(n.data_json, '{}')
 	) FROM profiles p
@@ -1662,7 +1811,10 @@ cmd_render_v2ray() {
 		printf '  "outbounds": [{"tag":"proxy","protocol":"%s",%s},\n' "$protocol" "$data_body"
 		printf '%s\n' '    {"tag":"direct","protocol":"freedom","settings":{}},'
 		printf '%s\n' '    {"tag":"blocked","protocol":"blackhole","settings":{}}],'
-		printf '%s\n' '  "routing": {"domainStrategy":"IPIfNonMatch","rules":['
+		if [ "$domain_strategy" = IPOnDemand ]; then
+			printf '  "dns": {"servers": ["%s"]},\n' "$direct_dns"
+		fi
+		printf '  "routing": {"domainStrategy":"%s","rules":[\n' "$domain_strategy"
 		printf '    {"type":"field","inboundTag":[%s],"outboundTag":"proxy"},\n' "$proxy_inbounds"
 		if [ -n "$force_domains" ]; then
 			force_route_domains="$(printf '%s\n' "$force_domains" | sed 's/,/","full:/g')"
@@ -1886,7 +2038,7 @@ cmd_render_nft() {
 	sort -u "$pass6_file" -o "$pass6_file"
 	direct4_static_elements=""
 	direct6_static_elements=""
-	if [ "$bypass_china" = 1 ]; then
+	if [ "$bypass_china" = 1 ] && [ "$apnic_enabled" = 1 ]; then
 		direct4_static_elements="$(nft_element_list "$RULE_DIR/direct_ipv4.txt")"
 		direct6_static_elements="$(nft_element_list "$RULE_DIR/direct_ipv6.txt")"
 	fi
@@ -1937,12 +2089,12 @@ cmd_render_nft() {
 		fi
 		printf '%s\n' '  chain prerouting {'
 		printf '%s\n' '    type nat hook prerouting priority dstnat; policy accept;'
+		if [ -n "$bypass_source_elements" ]; then
+			printf '%s\n' '    ip saddr @bypass_source4 return'
+		fi
 		if [ -n "$force_domains" ]; then
 			printf '    ip daddr @force_proxy4 tcp dport %s redirect to :%s\n' "$proxy_port_set" "$proxy_port"
 			printf '    ip6 daddr @force_proxy6 tcp dport %s redirect to :%s\n' "$proxy_port_set" "$proxy_port"
-		fi
-		if [ -n "$bypass_source_elements" ]; then
-			printf '%s\n' '    ip saddr @bypass_source4 return'
 		fi
 		printf '%s\n' '    ip daddr @pass return'
 		printf '%s\n' '    ip6 daddr @pass6 return'
@@ -2640,6 +2792,8 @@ cmd_dns_state() {
 	printf 'nft_bypass_source_set=%s\n' 'bypass_source4'
 	printf 'nft_force_proxy_sets=%s\n' 'force_proxy4,force_proxy6'
 	printf 'force_proxy_domains=%s\n' "$force_proxy_domains"
+	printf 'domain_strategy=%s\n' "$domain_strategy"
+	printf 'apnic_enabled=%s\n' "$apnic_enabled"
 	printf 'transparent_proxy_port=%s\n' "$transparent_proxy_port"
 	printf 'probe_enabled=%s\n' "$probe_enabled"
 	printf 'probe_port=%s\n' "$probe_port"
@@ -2681,6 +2835,8 @@ cmd_status() {
 		printf 'profile_probe_enabled=%s\n' "$probe_enabled"
 		printf 'profile_probe_port=%s\n' "$probe_port"
 		printf 'profile_force_proxy_domains=%s\n' "$force_proxy_domains"
+		printf 'profile_domain_strategy=%s\n' "$domain_strategy"
+		printf 'profile_apnic_enabled=%s\n' "$apnic_enabled"
 		printf 'profile_engine=%s\n' "$engine"
 	fi
 }
@@ -2757,9 +2913,9 @@ Usage:
   v2rayBctl update-node NODE_ID NAME PROTOCOL SERVER PORT DATA_JSON
   v2rayBctl set-node-enabled NODE_ID 0|1
   v2rayBctl delete-node NODE_ID
-  v2rayBctl add-profile NAME NODE_ID [DIRECT_DNS PORTS BYPASS_CHINA USE_V2RAY_DNS MOSDNS_ENABLED MOSDNS_DOMAINS MOSDNS_MATCH_RULES PROXY_ROUTER_TRAFFIC TRANSPARENT_PROXY_PORT PROBE_ENABLED PROBE_PORT]
-  v2rayBctl update-profile PROFILE_ID NAME NODE_ID [DIRECT_DNS PORTS BYPASS_CHINA USE_V2RAY_DNS MOSDNS_ENABLED MOSDNS_DOMAINS MOSDNS_MATCH_RULES PROXY_ROUTER_TRAFFIC TRANSPARENT_PROXY_PORT PROBE_ENABLED PROBE_PORT]
-  v2rayBctl set-profile-policy PROFILE_ID DIRECT_DNS PORTS BYPASS_CHINA [USE_V2RAY_DNS MOSDNS_ENABLED MOSDNS_DOMAINS MOSDNS_MATCH_RULES PROXY_ROUTER_TRAFFIC TRANSPARENT_PROXY_PORT PROBE_ENABLED PROBE_PORT]
+  v2rayBctl add-profile NAME NODE_ID [DIRECT_DNS PORTS BYPASS_CHINA USE_V2RAY_DNS MOSDNS_ENABLED MOSDNS_DOMAINS MOSDNS_MATCH_RULES PROXY_ROUTER_TRAFFIC TRANSPARENT_PROXY_PORT PROBE_ENABLED PROBE_PORT ENGINE FORCE_PROXY_DOMAINS DOMAIN_STRATEGY APNIC_ENABLED]
+  v2rayBctl update-profile PROFILE_ID NAME NODE_ID [DIRECT_DNS PORTS BYPASS_CHINA USE_V2RAY_DNS MOSDNS_ENABLED MOSDNS_DOMAINS MOSDNS_MATCH_RULES PROXY_ROUTER_TRAFFIC TRANSPARENT_PROXY_PORT PROBE_ENABLED PROBE_PORT ENGINE FORCE_PROXY_DOMAINS DOMAIN_STRATEGY APNIC_ENABLED]
+  v2rayBctl set-profile-policy PROFILE_ID DIRECT_DNS PORTS BYPASS_CHINA [USE_V2RAY_DNS MOSDNS_ENABLED MOSDNS_DOMAINS MOSDNS_MATCH_RULES PROXY_ROUTER_TRAFFIC TRANSPARENT_PROXY_PORT PROBE_ENABLED PROBE_PORT FORCE_PROXY_DOMAINS DOMAIN_STRATEGY APNIC_ENABLED]
   v2rayBctl set-profile-enabled PROFILE_ID 0|1
   v2rayBctl delete-profile PROFILE_ID
   v2rayBctl select-profile PROFILE_ID
@@ -2777,6 +2933,9 @@ Usage:
   v2rayBctl get-active-engine
   v2rayBctl get-profile PROFILE_ID
   v2rayBctl get-profile-rules PROFILE_ID
+  v2rayBctl data-status
+  v2rayBctl data-update-start apnic|geoip
+  v2rayBctl data-update-status JOB_ID
   v2rayBctl dns-state
   v2rayBctl dns-settings
   v2rayBctl render-v2ray|render-mosdns|render-nft|render-all
@@ -2818,11 +2977,15 @@ case "$command" in
 	set-node-enabled) [ "$#" -eq 2 ] || usage; cmd_set_node_enabled "$@" ;;
 	delete-node) [ "$#" -eq 1 ] || usage; cmd_delete_node "$1" ;;
 	add-profile) [ "$#" -ge 2 ] && [ "$#" -le 15 ] || usage; cmd_add_profile "$@" ;;
-	update-profile) [ "$#" -ge 3 ] && [ "$#" -le 16 ] || usage; cmd_update_profile "$@" ;;
-	set-profile-policy) [ "$#" -ge 4 ] && [ "$#" -le 13 ] || usage; cmd_set_profile_policy "$@" ;;
+	update-profile) [ "$#" -ge 3 ] && [ "$#" -le 18 ] || usage; cmd_update_profile "$@" ;;
+	set-profile-policy) [ "$#" -ge 4 ] && [ "$#" -le 15 ] || usage; cmd_set_profile_policy "$@" ;;
 	set-profile-enabled) [ "$#" -eq 2 ] || usage; cmd_set_profile_enabled "$@" ;;
 	delete-profile) [ "$#" -eq 1 ] || usage; cmd_delete_profile "$1" ;;
 	select-profile) [ "$#" -eq 1 ] || usage; cmd_select_profile "$1" ;;
+	data-status) [ "$#" -eq 0 ] || usage; cmd_data_status ;;
+	data-update-start) [ "$#" -eq 1 ] || usage; cmd_data_update_start "$1" ;;
+	data-update-run) [ "$#" -eq 2 ] || usage; cmd_data_update_run "$1" "$2" ;;
+	data-update-status) [ "$#" -eq 1 ] || usage; cmd_data_update_status "$1" ;;
 	apply-draft) [ "$#" -eq 0 ] || usage; cmd_apply_draft ;;
 	apply-draft-start) [ "$#" -eq 0 ] || usage; cmd_apply_draft_start ;;
 	apply-draft-run) [ "$#" -eq 1 ] || usage; cmd_apply_draft_run "$1" ;;

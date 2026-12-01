@@ -121,6 +121,12 @@ const _zh = {
 	'Auto detects plain URI lines or Base64-encoded URI lines.': '自动识别普通 URI 行或 Base64 编码的 URI 行。',
 	'Basic settings': '基本设置',
 	'Bypass China IP': '中国 IP 直连',
+	'APNIC IPv4 prefilter': 'APNIC IPv4 前置过滤',
+	'Load the packaged APNIC China IPv4 ranges into direct_static4 before transparent redirection.': '在透明重定向前将内置的 APNIC 中国 IPv4 范围装入 direct_static4。',
+	'APNIC prefilter on': 'APNIC 前置过滤已开启',
+	'APNIC prefilter off': 'APNIC 前置过滤已关闭',
+	'APNIC China IPv4': 'APNIC 中国 IPv4',
+	'Update APNIC': '更新 APNIC',
 	'Bypass source IPv4/CIDR': '绕过代理的源 IPv4/CIDR',
 	'LAN sources listed here return before transparent proxy redirection and keep their normal policy routing. One IPv4 address or CIDR per line; empty disables the bypass.': '此处列出的局域网源地址会在透明代理重定向前返回，并继续使用原有策略路由。每行一个 IPv4 地址或 CIDR；留空表示关闭绕过。',
 	'China IP direct': '中国 IP 直连',
@@ -181,8 +187,27 @@ const _zh = {
 	'DNS result': 'DNS 结果',
 	'DNS route': 'DNS 路由',
 	'DNS routing': 'DNS 路由',
+	'Data maintenance': '数据维护',
+	'Dataset': '数据集',
+	'Update GeoIP': '更新 GeoIP',
+	'GeoIP database': 'GeoIP 数据库',
+	'Updated': '更新时间',
+	'Loading data status...': '正在读取数据状态……',
+	'No data status available.': '暂无数据状态。',
+	'Starting data update...': '正在启动数据更新……',
+	'Update is running: %s': '更新正在进行：%s',
+	'Data update completed.': '数据更新完成。',
+	'Data update failed.': '数据更新失败。',
+	'Data update status could not be read.': '无法读取数据更新状态。',
+	'Data update could not be started.': '无法启动数据更新。',
 	'DNS upstream note': 'DNS 上游说明',
 	'Domain-rule files': '域名规则文件',
+	'Domain routing strategy': '域名路由策略',
+	'Domain strategy': '域名策略',
+	'IPIfNonMatch': 'IPIfNonMatch',
+	'IPOnDemand': 'IPOnDemand',
+	'Records': '记录数',
+	'IPOnDemand resolves sniffed domains before IP rules, so geoip:cn can catch domains that resolve to mainland addresses.': 'IPOnDemand 会在 IP 规则前解析嗅探到的域名，使 geoip:cn 能识别解析到中国大陆地址的域名。',
 	'Edit profile': '编辑配置方案',
 	'Edit proxy node': '编辑代理节点',
 	'Effective Profile Policy': '当前生效的配置策略',
@@ -396,6 +421,15 @@ const callNodeProbeStart = rpc.declare({
 const callNodeProbeStatus = rpc.declare({
 	object: 'luci.v2rayb', method: 'node_probe_status', params: [ 'job_id' ], expect: { '': {} }, reject: true
 });
+const callDataStatus = rpc.declare({
+	object: 'luci.v2rayb', method: 'data_status', expect: { '': {} }, reject: true
+});
+const callDataUpdateStart = rpc.declare({
+	object: 'luci.v2rayb', method: 'data_update_start', params: [ 'component' ], expect: { '': {} }, reject: true
+});
+const callDataUpdateStatus = rpc.declare({
+	object: 'luci.v2rayb', method: 'data_update_status', params: [ 'job_id' ], expect: { '': {} }, reject: true
+});
 const callDeleteSource = rpc.declare({
 	object: 'luci.v2rayb', method: 'delete_source', params: [ 'source_id' ], expect: { '': {} }, reject: true
 });
@@ -421,14 +455,16 @@ const callAddProfile = rpc.declare({
 	object: 'luci.v2rayb', method: 'add_profile',
 	params: [ 'name', 'node_id', 'direct_dns', 'transparent_proxy_ports', 'bypass_china',
 		'use_v2ray_dns', 'mosdns_enabled', 'mosdns_domains', 'mosdns_match_rules',
-		'proxy_router_traffic', 'transparent_proxy_port', 'probe_enabled', 'probe_port', 'engine', 'force_proxy_domains' ],
+		'proxy_router_traffic', 'transparent_proxy_port', 'probe_enabled', 'probe_port', 'engine',
+		'force_proxy_domains', 'domain_strategy', 'apnic_enabled' ],
 	expect: { '': {} }, reject: true
 });
 const callUpdateProfile = rpc.declare({
 	object: 'luci.v2rayb', method: 'update_profile',
 	params: [ 'profile_id', 'name', 'node_id', 'direct_dns', 'transparent_proxy_ports', 'bypass_china',
 		'use_v2ray_dns', 'mosdns_enabled', 'mosdns_domains', 'mosdns_match_rules',
-		'proxy_router_traffic', 'transparent_proxy_port', 'probe_enabled', 'probe_port', 'engine', 'force_proxy_domains' ],
+		'proxy_router_traffic', 'transparent_proxy_port', 'probe_enabled', 'probe_port', 'engine',
+		'force_proxy_domains', 'domain_strategy', 'apnic_enabled' ],
 	expect: { '': {} }, reject: true
 });
 const callGetProfile = rpc.declare({
@@ -1062,7 +1098,22 @@ function showProfileModal(onSaved, nodes, defaults, existing) {
 	}
 	probeEnabled.addEventListener('change', refreshProbeFields);
 	refreshProbeFields();
+	const domainStrategy = E('select', { class: 'cbi-input-select' }, [
+		E('option', { value: 'IPIfNonMatch' }, _('IPIfNonMatch')),
+		E('option', { value: 'IPOnDemand' }, _('IPOnDemand'))
+	]);
+	domainStrategy.value = (existing && existing.domain_strategy === 'IPOnDemand') ? 'IPOnDemand' : 'IPIfNonMatch';
 	const bypassChina = checkbox({}, existing ? isEnabled(existing.bypass_china) : true);
+	const apnicEnabled = checkbox({}, existing ? isEnabled(existing.apnic_enabled) : true);
+	const apnicField = field(_('APNIC IPv4 prefilter'), apnicEnabled,
+		_('Load the packaged APNIC China IPv4 ranges into direct_static4 before transparent redirection.'));
+	function refreshChinaFields() {
+		const enabled = bypassChina.checked;
+		apnicEnabled.disabled = !enabled;
+		apnicField.classList.toggle('v2rayb-disabled-control', !enabled);
+	}
+	bypassChina.addEventListener('change', refreshChinaFields);
+	refreshChinaFields();
 	const proxyRouterTraffic = checkbox({}, existing ? isEnabled(existing.proxy_router_traffic) : false);
 	const useV2rayDns = checkbox({}, existing ? isEnabled(existing.use_v2ray_dns) : true);
 	const mosdnsEnabled = checkbox({}, existing ? isEnabled(existing.mosdns_enabled) : true);
@@ -1112,6 +1163,7 @@ function showProfileModal(onSaved, nodes, defaults, existing) {
 			return;
 		}
 		const bypass = bypassChina.checked ? '1' : '0';
+		const apnic = apnicEnabled.checked ? '1' : '0';
 		const routerTraffic = proxyRouterTraffic.checked ? '1' : '0';
 		const v2rayDns = useV2rayDns.checked ? '1' : '0';
 		const mosdns = mosdnsEnabled.checked ? '1' : '0';
@@ -1141,7 +1193,9 @@ function showProfileModal(onSaved, nodes, defaults, existing) {
 			transparent_proxy_port: String(listenerPort),
 			probe_enabled: probeEnabled.checked ? '1' : '0',
 			probe_port: String(healthPort),
-			force_proxy_domains: forcedDomains
+			force_proxy_domains: forcedDomains,
+			domain_strategy: domainStrategy.value,
+			apnic_enabled: apnic
 		};
 		save.disabled = true;
 		try {
@@ -1170,11 +1224,14 @@ function showProfileModal(onSaved, nodes, defaults, existing) {
 				_('Example: 80,443,8080-8443.')),
 			field(_('Transparent proxy listener port'), transparentPort,
 				_('Loopback transparent proxy inbound port.')),
+			field(_('Domain routing strategy'), domainStrategy,
+				_('IPOnDemand resolves sniffed domains before IP rules, so geoip:cn can catch domains that resolve to mainland addresses.')),
 			field(_('Verify proxy connectivity'), probeEnabled,
 				_('When disabled, traffic and DNS are imported immediately without an end-to-end proxy check.')),
 			probePortField,
 			field(_('Bypass China IP'), bypassChina,
 				_('Disabled: all intercepted traffic uses the proxy.')),
+			apnicField,
 			field(_('Proxy router-originated TCP'), proxyRouterTraffic,
 				_('Includes TCP connections started by this router. UDP and DNS are not proxied.')),
 			field(_('Force proxy domains'), forceProxyDomains,
@@ -1273,6 +1330,7 @@ return view.extend({
 				return [ _('No active profile policy') ];
 			const ports = row[7] || '-';
 			const china = isEnabled(row[8]) ? _('China IP direct') : _('All through proxy');
+			const apnic = isEnabled(row[8]) && isEnabled(row[18]) ? _('APNIC prefilter on') : _('APNIC prefilter off');
 			const v2rayDns = isEnabled(row[9]) ? _('V2Ray DNS default') : _('Direct DNS default');
 			const mosdns = isEnabled(row[10]) ? _('MosDNS on') : _('MosDNS off');
 			const routerTraffic = isEnabled(row[12]) ? _('Router TCP on') : _('Router TCP off');
@@ -1282,7 +1340,8 @@ return view.extend({
 			const forced = row[16] ? `${_('Force proxy domains')} ${row[16].split(',').length}` : '';
 			return [
 				engine, `${_('Ports')} ${ports}`, `${_('Listen')} ${listener}`, probe,
-				china, v2rayDns, mosdns, routerTraffic
+				china, apnic, `${_('Domain strategy')} ${row[17] || 'IPIfNonMatch'}`,
+				v2rayDns, mosdns, routerTraffic
 			].concat(forced ? [ forced ] : []);
 		}
 		function profilePolicyText(row) {
@@ -1612,7 +1671,7 @@ return view.extend({
 							const node = nodes.find(item => item[0] === profile.node_id);
 							const index = profiles.findIndex(item => item[0] === row[0]);
 							if (index >= 0) {
-								profiles[index] = [ row[0], profile.name, profile.engine, node ? node[1] : '', row[4], profile.node_id, profile.direct_dns, profile.transparent_proxy_ports, profile.bypass_china, profile.use_v2ray_dns, profile.mosdns_enabled, profile.mosdns_domains, profile.proxy_router_traffic, profile.transparent_proxy_port, profile.probe_enabled, profile.probe_port, profile.force_proxy_domains ];
+								profiles[index] = [ row[0], profile.name, profile.engine, node ? node[1] : '', row[4], profile.node_id, profile.direct_dns, profile.transparent_proxy_ports, profile.bypass_china, profile.use_v2ray_dns, profile.mosdns_enabled, profile.mosdns_domains, profile.proxy_router_traffic, profile.transparent_proxy_port, profile.probe_enabled, profile.probe_port, profile.force_proxy_domains, profile.domain_strategy, profile.apnic_enabled ];
 								notePendingProfileRow(profiles[index]);
 							}
 							pageView.localProfileDetails[row[0]] = Object.assign({ id: row[0], enabled: row[4] }, profile);
@@ -1623,7 +1682,8 @@ return view.extend({
 									profile.use_v2ray_dns, profile.mosdns_enabled, profile.mosdns_domains,
 									profile.mosdns_match_rules, profile.proxy_router_traffic,
 									profile.transparent_proxy_port, profile.probe_enabled,
-									profile.probe_port, profile.engine, profile.force_proxy_domains), 'profile-update:' + row[0]);
+									profile.probe_port, profile.engine, profile.force_proxy_domains,
+									profile.domain_strategy, profile.apnic_enabled), 'profile-update:' + row[0]);
 							refreshProfileTable();
 							refreshProfileCard();
 						}, nodes, {
@@ -1994,7 +2054,8 @@ return view.extend({
 				profile.use_v2ray_dns, profile.mosdns_enabled,
 				profile.mosdns_domains, profile.proxy_router_traffic,
 				profile.transparent_proxy_port, profile.probe_enabled,
-				profile.probe_port, profile.force_proxy_domains
+				profile.probe_port, profile.force_proxy_domains,
+				profile.domain_strategy, profile.apnic_enabled
 			];
 			const id = row[0];
 			const index = profiles.findIndex(item => item[0] === id);
@@ -2011,7 +2072,8 @@ return view.extend({
 				profile.mosdns_enabled, profile.mosdns_domains,
 				profile.mosdns_match_rules, profile.proxy_router_traffic,
 				profile.transparent_proxy_port, profile.probe_enabled,
-				profile.probe_port, profile.engine, profile.force_proxy_domains
+				profile.probe_port, profile.engine, profile.force_proxy_domains,
+				profile.domain_strategy, profile.apnic_enabled
 			).then(result => {
 				if (result && result.success && result.profile_id)
 					pageView.profileIdMap[id] = String(result.profile_id);
@@ -2090,8 +2152,90 @@ return view.extend({
 		];
 
 		const deferredDnsState = {};
+		const dataPaneContent = E('div', {}, E('p', { class: 'cbi-value-description' }, _('Loading data status...')));
 		const runtimePaneContent = E('div', {}, E('p', { class: 'cbi-value-description' }, _('Loading DNS status...')));
-		const runtimePane = [ runtimePaneContent ];
+		const runtimePane = [ runtimePaneContent, dataPaneContent ];
+
+		function formatDataTime(value) {
+			const seconds = Number(value || 0);
+			return seconds ? new Date(seconds * 1000).toLocaleString() : '-';
+		}
+		function renderDataStatus(result) {
+			const data = (result && result.status) || {};
+			const apnic = data.apnic || {};
+			const geoip = data.geoip || {};
+			const statusText = E('span', { class: 'v2rayb-help' }, '');
+			const apnicButton = E('button', {
+				class: 'cbi-button cbi-button-action', type: 'button',
+				click: () => startDataUpdate('apnic', statusText, apnicButton, geoipButton)
+			}, _('Update APNIC'));
+			const geoipButton = E('button', {
+				class: 'cbi-button cbi-button-action', type: 'button',
+				click: () => startDataUpdate('geoip', statusText, apnicButton, geoipButton)
+			}, _('Update GeoIP'));
+			dataPaneContent.replaceChildren(
+				E('div', { class: 'cbi-section' }, [
+					E('h3', {}, _('Data maintenance')),
+					table([ _('Dataset'), _('Source'), _('Records'), _('Updated'), _('Actions') ], [
+						[
+							_('APNIC China IPv4'),
+							apnic.source || '/etc/v2rayB/rules/direct_ipv4.txt',
+							String(apnic.records || 0) + ' / ' + String(apnic.bundled_records || 0),
+							formatDataTime(apnic.updated_at),
+							apnicButton
+						],
+						[
+							_('GeoIP database'),
+							geoip.package || 'v2ray-geoip',
+							geoip.size ? String(Math.round(geoip.size / 1048576)) + ' MiB' : '-',
+							formatDataTime(geoip.updated_at),
+							geoipButton
+						]
+					], _('No data status available.')),
+					statusText
+				])
+			);
+		}
+		function pollDataUpdate(jobId, statusText, apnicButton, geoipButton) {
+			callDataUpdateStatus(jobId).then(result => {
+				if (!result || !result.success)
+					throw result || new Error(_('Data update status could not be read.'));
+				const updateStatus = result.status || {};
+				if (updateStatus.status === 'running' || updateStatus.status === 'queued') {
+					statusText.textContent = _('Update is running: %s').format(updateStatus.stage || updateStatus.status);
+					window.setTimeout(() => pollDataUpdate(jobId, statusText, apnicButton, geoipButton), 1500);
+					return;
+				}
+				if (updateStatus.status !== 'done')
+					throw new Error(updateStatus.error || updateStatus.output || _('Data update failed.'));
+				statusText.textContent = _('Data update completed.');
+				return loadDataStatus();
+			}).catch(error => {
+				statusText.textContent = errorMessage(error);
+				apnicButton.disabled = false;
+				geoipButton.disabled = false;
+			});
+		}
+		function startDataUpdate(component, statusText, apnicButton, geoipButton) {
+			apnicButton.disabled = true;
+			geoipButton.disabled = true;
+			statusText.textContent = _('Starting data update...');
+			callDataUpdateStart(component).then(result => {
+				if (!result || !result.success)
+					throw result || new Error(_('Data update could not be started.'));
+				pollDataUpdate(result.job_id, statusText, apnicButton, geoipButton);
+			}).catch(error => {
+				statusText.textContent = errorMessage(error);
+				apnicButton.disabled = false;
+				geoipButton.disabled = false;
+			});
+		}
+		function loadDataStatus() {
+			return callDataStatus().then(renderDataStatus).catch(error => {
+				dataPaneContent.replaceChildren(E('p', { class: 'cbi-value-description' }, errorMessage(error)));
+			});
+		}
+		loadDataStatus();
 		L.resolveDefault(callDnsState(), { output: '' }).then(result => {
 			Object.assign(deferredDnsState, parseKeyValues(outputOf(result)));
 			const currentProfileRow = profiles.find(row => row[0] === appliedProfile) || null;
@@ -2142,7 +2286,10 @@ return view.extend({
 						[ _('Intercepted TCP destination ports'), currentProfileRow ? (currentProfileRow[7] || '-') : '-' ],
 						[ _('Transparent proxy listener port'), currentProfileRow ? (currentProfileRow[13] || '12345') : '-' ],
 						[ _('Connectivity probe'), !currentProfileRow ? '-' : isEnabled(currentProfileRow[14])
-							? _('Enabled') + ' (' + (currentProfileRow[15] || '12346') + ')' : _('Disabled') ]
+							? _('Enabled') + ' (' + (currentProfileRow[15] || '12346') + ')' : _('Disabled') ],
+						[ _('Domain routing strategy'), currentProfileRow ? (currentProfileRow[17] || 'IPIfNonMatch') : '-' ],
+						[ _('APNIC IPv4 prefilter'), !currentProfileRow || !isEnabled(currentProfileRow[8]) ? _('Disabled')
+							: isEnabled(currentProfileRow[18]) ? _('Enabled') : _('Disabled') ]
 					], _('No active profile policy available.'))
 				])
 			);

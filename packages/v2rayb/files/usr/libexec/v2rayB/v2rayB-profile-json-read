@@ -27,6 +27,8 @@ let fields = {
 	probe_enabled: profile.probe_enabled,
 	probe_port: profile.probe_port,
 	force_proxy_domains: profile.force_proxy_domains,
+	domain_strategy: profile.domain_strategy,
+	apnic_enabled: profile.apnic_enabled,
 	engine: profile.engine,
 	data_json: profile.data_json
 };
