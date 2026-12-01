@@ -16,6 +16,7 @@ SUBSCRIPTION_PARSER="${V2RAYB_SUBSCRIPTION_PARSER:-/usr/libexec/v2rayB/v2rayB-su
 SUBSCRIPTION_DOWNLOADER="${V2RAYB_SUBSCRIPTION_DOWNLOADER:-/usr/libexec/v2rayB/v2rayB-subscription-download}"
 SUBSCRIPTION_DOWNLOAD_USER="${V2RAYB_SUBSCRIPTION_DOWNLOAD_USER:-nobody}"
 SUBSCRIPTION_DOWNLOAD_GROUP="${V2RAYB_SUBSCRIPTION_DOWNLOAD_GROUP:-nogroup}"
+PROFILE_JSON_READER="${V2RAYB_PROFILE_JSON_READER:-/usr/libexec/v2rayB/v2rayB-profile-json-read}"
 SQLITE3="${V2RAYB_SQLITE3:-sqlite3}"
 V2RAY_BIN="${V2RAYB_V2RAY_BIN:-/usr/bin/v2ray}"
 XRAY_BIN="${V2RAYB_XRAY_BIN:-/usr/bin/xray}"
@@ -1075,6 +1076,24 @@ cmd_update_profile() {
 	is_uint "$profile_id" || die "profile id must be numeric"
 	is_name "$name" || die "invalid profile name"
 	is_uint "$node_id" || die "node id must be numeric"
+	if [ "$#" -ge 4 ]; then
+		direct_dns="$4"
+		transparent_proxy_ports="$5"
+		bypass_china="$6"
+		use_v2ray_dns="${7:-1}"
+		mosdns_enabled="${8:-1}"
+		mosdns_domains="${9:-xn--ngstr-lra8j.com}"
+		mosdns_match_rules="${10:-}"
+		proxy_router_traffic="${11:-0}"
+		transparent_proxy_port="${12:-12345}"
+		probe_enabled="${13:-1}"
+		probe_port="${14:-12346}"
+		force_proxy_domains="${16:-}"
+		force_proxy_domains="$(normalize_force_proxy_domains "$force_proxy_domains")"
+		validate_profile_policy "$direct_dns" "$transparent_proxy_ports" "$bypass_china" \
+			"$use_v2ray_dns" "$mosdns_enabled" "$mosdns_domains" "$mosdns_match_rules" "$proxy_router_traffic" \
+			"$transparent_proxy_port" "$probe_enabled" "$probe_port" "$force_proxy_domains"
+	fi
 	draft_change_begin
 	count="$(db_sql "SELECT COUNT(*) FROM draft_profiles WHERE id=$profile_id;" | tr -d '[:space:]')"
 	[ "$count" = 1 ] || die "profile not found: $profile_id"
@@ -1091,18 +1110,6 @@ cmd_update_profile() {
 	fi
 	db_sql "UPDATE draft_profiles SET name=$(sql_quote "$name"), engine=$(sql_quote "$engine"), updated_at=CURRENT_TIMESTAMP WHERE id=$profile_id; DELETE FROM draft_profile_nodes WHERE profile_id=$profile_id; INSERT INTO draft_profile_nodes(profile_id, node_id, role, priority) VALUES($profile_id, $node_id, 'primary', 0);"
 	if [ "$#" -ge 4 ]; then
-		direct_dns="$4"
-		transparent_proxy_ports="$5"
-		bypass_china="$6"
-		use_v2ray_dns="${7:-1}"
-		mosdns_enabled="${8:-1}"
-		mosdns_domains="${9:-xn--ngstr-lra8j.com}"
-		mosdns_match_rules="${10:-}"
-		proxy_router_traffic="${11:-0}"
-		transparent_proxy_port="${12:-12345}"
-		probe_enabled="${13:-1}"
-		probe_port="${14:-12346}"
-		force_proxy_domains="${16:-}"
 		cmd_set_profile_policy "$profile_id" "$direct_dns" "$transparent_proxy_ports" "$bypass_china" \
 			"$use_v2ray_dns" "$mosdns_enabled" "$mosdns_domains" "$mosdns_match_rules" "$proxy_router_traffic" \
 			"$transparent_proxy_port" "$probe_enabled" "$probe_port" "$force_proxy_domains"
@@ -1522,7 +1529,27 @@ cmd_get_profile() {
 		profile_nodes_table=draft_profile_nodes
 		policies_table=draft_policies
 	fi
-	row="$(db_sql "SELECT 'name=' || p.name || char(10) || 'node_id=' || COALESCE(pn.node_id, '') || char(10) || 'enabled=' || p.enabled || char(10) || 'direct_dns=' || COALESCE(pol.direct_dns, '') || char(10) || 'transparent_proxy_ports=' || COALESCE(pol.transparent_proxy_ports, '') || char(10) || 'bypass_china=' || COALESCE(pol.bypass_china, 1) || char(10) || 'use_v2ray_dns=' || COALESCE(pol.use_v2ray_dns, 1) || char(10) || 'mosdns_enabled=' || COALESCE(pol.mosdns_enabled, 1) || char(10) || 'mosdns_domains=' || COALESCE(pol.mosdns_domains, '') || char(10) || 'proxy_router_traffic=' || COALESCE(pol.proxy_router_traffic, 0) || char(10) || 'transparent_proxy_port=' || COALESCE(pol.transparent_proxy_port, 12345) || char(10) || 'probe_enabled=' || COALESCE(pol.probe_enabled, 1) || char(10) || 'probe_port=' || COALESCE(pol.probe_port, 12346) || char(10) || 'force_proxy_domains=' || COALESCE(pol.force_proxy_domains, '') || char(10) || 'engine=' || COALESCE(p.engine, 'v2ray') FROM $profiles_table p LEFT JOIN $profile_nodes_table pn ON pn.profile_id=p.id LEFT JOIN $policies_table pol ON pol.id=p.policy_id WHERE p.id=$profile_id ORDER BY pn.priority, pn.node_id LIMIT 1;")"
+	row="$(db_sql "SELECT json_object(
+		'name', p.name,
+		'node_id', COALESCE(pn.node_id, ''),
+		'enabled', p.enabled,
+		'direct_dns', COALESCE(pol.direct_dns, ''),
+		'transparent_proxy_ports', COALESCE(pol.transparent_proxy_ports, ''),
+		'bypass_china', COALESCE(pol.bypass_china, 1),
+		'use_v2ray_dns', COALESCE(pol.use_v2ray_dns, 1),
+		'mosdns_enabled', COALESCE(pol.mosdns_enabled, 1),
+		'mosdns_domains', COALESCE(pol.mosdns_domains, ''),
+		'proxy_router_traffic', COALESCE(pol.proxy_router_traffic, 0),
+		'transparent_proxy_port', COALESCE(pol.transparent_proxy_port, 12345),
+		'probe_enabled', COALESCE(pol.probe_enabled, 1),
+		'probe_port', COALESCE(pol.probe_port, 12346),
+		'force_proxy_domains', COALESCE(pol.force_proxy_domains, ''),
+		'engine', COALESCE(p.engine, 'v2ray')
+	) FROM $profiles_table p
+	LEFT JOIN $profile_nodes_table pn ON pn.profile_id=p.id
+	LEFT JOIN $policies_table pol ON pol.id=p.policy_id
+	WHERE p.id=$profile_id
+	ORDER BY pn.priority, pn.node_id LIMIT 1;")"
 	[ -n "$row" ] || die "profile not found: $profile_id"
 	printf '%s\n' "$row"
 }
@@ -1545,9 +1572,42 @@ cmd_get_profile_rules() {
 active_profile() {
 	profile_id="$(setting active_profile)"
 	is_uint "$profile_id" || die "no active profile selected"
-	row="$(db_sql "SELECT n.protocol || char(9) || n.server || char(9) || n.port || char(9) || n.data_json || char(9) || COALESCE(pol.direct_dns, '223.5.5.5:53') || char(9) || COALESCE(pol.transparent_proxy_ports, '80,443,8080,8443') || char(9) || COALESCE(pol.bypass_china, 1) || char(9) || COALESCE(pol.use_v2ray_dns, 1) || char(9) || COALESCE(pol.mosdns_enabled, 1) || char(9) || COALESCE(pol.mosdns_domains, 'xn--ngstr-lra8j.com') || char(9) || COALESCE(pol.proxy_router_traffic, 0) || char(9) || COALESCE(pol.transparent_proxy_port, 12345) || char(9) || COALESCE(pol.probe_enabled, 1) || char(9) || COALESCE(pol.probe_port, 12346) || char(9) || COALESCE(pol.force_proxy_domains, '') || char(9) || COALESCE(p.engine, 'v2ray') FROM profiles p JOIN profile_nodes pn ON pn.profile_id=p.id JOIN nodes n ON n.id=pn.node_id LEFT JOIN policies pol ON pol.id=p.policy_id WHERE p.id=$profile_id AND p.enabled=1 AND n.enabled=1 ORDER BY pn.priority, n.id LIMIT 1;")"
+	row="$(db_sql "SELECT json_object(
+		'protocol', n.protocol,
+		'server', n.server,
+		'port', n.port,
+		'direct_dns', COALESCE(pol.direct_dns, '223.5.5.5:53'),
+		'proxy_ports', COALESCE(pol.transparent_proxy_ports, '80,443,8080,8443'),
+		'bypass_china', COALESCE(pol.bypass_china, 1),
+		'use_v2ray_dns', COALESCE(pol.use_v2ray_dns, 1),
+		'mosdns_enabled', COALESCE(pol.mosdns_enabled, 1),
+		'mosdns_domains', COALESCE(pol.mosdns_domains, 'xn--ngstr-lra8j.com'),
+		'proxy_router_traffic', COALESCE(pol.proxy_router_traffic, 0),
+		'transparent_proxy_port', COALESCE(pol.transparent_proxy_port, 12345),
+		'probe_enabled', COALESCE(pol.probe_enabled, 1),
+		'probe_port', COALESCE(pol.probe_port, 12346),
+		'force_proxy_domains', COALESCE(pol.force_proxy_domains, ''),
+		'engine', COALESCE(p.engine, 'v2ray'),
+		'data_json', COALESCE(n.data_json, '{}')
+	) FROM profiles p
+	JOIN profile_nodes pn ON pn.profile_id=p.id
+	JOIN nodes n ON n.id=pn.node_id
+	LEFT JOIN policies pol ON pol.id=p.policy_id
+	WHERE p.id=$profile_id AND p.enabled=1 AND n.enabled=1
+	ORDER BY pn.priority, n.id LIMIT 1;")"
 	[ -n "$row" ] || die "active profile has no enabled node"
 	printf '%s\n' "$row"
+}
+
+active_profile_read() {
+	profile_json="$1"
+	profile_values="${TMPDIR:-/tmp}/v2rayB-profile-values.$$"
+	printf '%s\n' "$profile_json" > "$profile_values" || die "cannot write profile JSON workspace"
+	eval "$("$PROFILE_JSON_READER" "$profile_values")" || {
+		rm -f "$profile_values"
+		die "cannot parse active profile JSON"
+	}
+	rm -f "$profile_values"
 }
 
 active_profile_match_rules() {
@@ -1559,14 +1619,7 @@ active_profile_match_rules() {
 cmd_render_v2ray() {
 	ensure_db
 	row="$(active_profile)"
-	old_ifs="$IFS"
-	IFS="$(printf '\t')"
-	read -r protocol server port data_json profile_direct_dns profile_proxy_ports bypass_china \
-		use_v2ray_dns mosdns_enabled mosdns_domains proxy_router_traffic \
-		transparent_proxy_port probe_enabled probe_port _profile_force_domains _profile_engine <<EOF
-$row
-EOF
-	IFS="$old_ifs"
+	active_profile_read "$row"
 	is_protocol "$protocol" || die "unsupported active protocol: $protocol"
 	is_server "$server" || die "invalid active server"
 	is_uint "$port" || die "invalid active port"
@@ -1578,7 +1631,7 @@ EOF
 	data_body="${data_json#\{}"
 	data_body="${data_body%\}}"
 	[ -n "$data_body" ] || die "active node data_json is empty"
-	force_domains="$(normalize_force_proxy_domains "$_profile_force_domains")"
+	force_domains="$(normalize_force_proxy_domains "$force_proxy_domains")"
 	validate_force_proxy_domains "$force_domains" || die "invalid force proxy domain list"
 
 	tmp="$ACTIVE_DIR/v2ray.json.tmp.$$"
@@ -1684,14 +1737,7 @@ dns_subscription_hosts() {
 cmd_dns_settings() {
 	ensure_db
 	row="$(active_profile)"
-	old_ifs="$IFS"
-	IFS="$(printf '\t')"
-	read -r protocol server port data_json profile_direct_dns profile_proxy_ports bypass_china \
-		use_v2ray_dns mosdns_enabled mosdns_domains proxy_router_traffic \
-		transparent_proxy_port probe_enabled probe_port _profile_force_domains _profile_engine <<EOF
-$row
-EOF
-	IFS="$old_ifs"
+	active_profile_read "$row"
 	_dns_direct_list="$(direct_dns_upstreams)"
 	_dns_direct_first="$(first_direct_dns_upstream)"
 	if [ "$use_v2ray_dns" = 1 ]; then
@@ -1713,20 +1759,13 @@ EOF
 	printf 'probe_enabled=%s\n' "$probe_enabled"
 	printf 'probe_port=%s\n' "$probe_port"
 	printf 'subscription_domains=%s\n' "$(dns_subscription_hosts)"
-	printf 'force_proxy_domains=%s\n' "$_profile_force_domains"
+	printf 'force_proxy_domains=%s\n' "$force_proxy_domains"
 }
 
 cmd_render_mosdns() {
 	ensure_db
 	row="$(active_profile)"
-	old_ifs="$IFS"
-	IFS="$(printf '\t')"
-	read -r protocol server port data_json profile_direct_dns profile_proxy_ports bypass_china \
-		use_v2ray_dns mosdns_enabled mosdns_domains proxy_router_traffic \
-		transparent_proxy_port probe_enabled probe_port _profile_force_domains _profile_engine <<EOF
-$row
-EOF
-	IFS="$old_ifs"
+	active_profile_read "$row"
 	listen="$(hash_port_addr "$(setting mosdns_listen)")"
 	proxy_dns="$(endpoint_to_addr "$(hash_port_addr "$(setting v2ray_dns_listen)")")"
 	match_rules="$(active_profile_match_rules)"
@@ -1807,14 +1846,7 @@ nft_csv_elements() {
 cmd_render_nft() {
 	ensure_db
 	row="$(active_profile)"
-	old_ifs="$IFS"
-	IFS="$(printf '\t')"
-	read -r protocol server port data_json profile_direct_dns proxy_ports bypass_china \
-		use_v2ray_dns mosdns_enabled mosdns_domains proxy_router_traffic \
-		transparent_proxy_port probe_enabled probe_port _profile_force_domains _profile_engine <<EOF
-$row
-EOF
-	IFS="$old_ifs"
+	active_profile_read "$row"
 	pass4_file="$ACTIVE_DIR/pass4.tmp.$$"
 	pass6_file="$ACTIVE_DIR/pass6.tmp.$$"
 	: > "$pass4_file"
@@ -1863,7 +1895,7 @@ EOF
 	bypass_sources="$(normalize_bypass_sources "$(setting bypass_sources4)")"
 	validate_bypass_sources "$bypass_sources" || die "invalid bypass source IPv4/CIDR list"
 	bypass_source_elements="$(nft_csv_elements "$bypass_sources")"
-	force_domains="$(normalize_force_proxy_domains "$_profile_force_domains")"
+	force_domains="$(normalize_force_proxy_domains "$force_proxy_domains")"
 	validate_force_proxy_domains "$force_domains" || die "invalid force proxy domain list"
 	proxy_port="$transparent_proxy_port"
 	is_uint "$proxy_port" || die "invalid transparent proxy port"
@@ -2355,14 +2387,7 @@ cmd_network_probe() {
 	mosdns_enabled=0
 	mosdns_domains=''
 	if [ "$runtime_state" = proxy ] && [ -n "$active_row" ]; then
-		old_ifs="$IFS"
-		IFS="$(printf '\t')"
-		read -r _profile_protocol _profile_server _profile_port _profile_data _profile_direct_dns _profile_proxy_ports _bypass_china \
-			use_v2ray_dns mosdns_enabled mosdns_domains proxy_router_traffic \
-		transparent_proxy_port probe_enabled probe_port _profile_force_domains _profile_engine <<EOF
-$active_row
-EOF
-		IFS="$old_ifs"
+		active_profile_read "$active_row"
 		if [ "$use_v2ray_dns" = 1 ]; then
 			dns_default="$(setting v2ray_dns_listen)"
 		else
@@ -2579,14 +2604,7 @@ cmd_dns_state() {
 	ensure_db
 	state="$(get_state)"
 	row="$(active_profile)"
-	old_ifs="$IFS"
-	IFS="$(printf '\t')"
-	read -r protocol server port data_json profile_direct_dns profile_proxy_ports bypass_china \
-		use_v2ray_dns mosdns_enabled mosdns_domains proxy_router_traffic \
-		transparent_proxy_port probe_enabled probe_port _profile_force_domains _profile_engine <<EOF
-$row
-EOF
-	IFS="$old_ifs"
+	active_profile_read "$row"
 	_dns_direct_list="$(direct_dns_upstreams)"
 	_dns_direct_first="$(first_direct_dns_upstream)"
 	direct_rule="$(active_profile_match_rules | sed -n '/^[[:space:]]*[^#[:space:]]/{p;q;}')"
@@ -2621,7 +2639,7 @@ EOF
 	printf 'nft_direct_static_sets=%s\n' 'direct_static4,direct_static6'
 	printf 'nft_bypass_source_set=%s\n' 'bypass_source4'
 	printf 'nft_force_proxy_sets=%s\n' 'force_proxy4,force_proxy6'
-	printf 'force_proxy_domains=%s\n' "$_profile_force_domains"
+	printf 'force_proxy_domains=%s\n' "$force_proxy_domains"
 	printf 'transparent_proxy_port=%s\n' "$transparent_proxy_port"
 	printf 'probe_enabled=%s\n' "$probe_enabled"
 	printf 'probe_port=%s\n' "$probe_port"
@@ -2651,27 +2669,19 @@ cmd_status() {
 	printf 'v2ray_dns_listen=%s\n' "$(setting v2ray_dns_listen)"
 	row="$(active_profile 2>/dev/null || true)"
 	if [ -n "$row" ]; then
-		old_ifs="$IFS"
-		IFS="$(printf '\t')"
-		read -r profile_protocol profile_server profile_port profile_data \
-			profile_direct_dns profile_proxy_ports profile_bypass_china \
-			profile_use_v2ray_dns profile_mosdns_enabled profile_mosdns_domains profile_proxy_router_traffic \
-			profile_transparent_proxy_port profile_probe_enabled profile_probe_port profile_force_domains profile_engine <<EOF
-$row
-EOF
-		IFS="$old_ifs"
-		printf 'profile_direct_dns=%s\n' "$profile_direct_dns"
-		printf 'profile_transparent_proxy_ports=%s\n' "$profile_proxy_ports"
-		printf 'profile_bypass_china=%s\n' "$profile_bypass_china"
-		printf 'profile_use_v2ray_dns=%s\n' "$profile_use_v2ray_dns"
-		printf 'profile_mosdns_enabled=%s\n' "$profile_mosdns_enabled"
-		printf 'profile_mosdns_domains=%s\n' "$profile_mosdns_domains"
-		printf 'profile_proxy_router_traffic=%s\n' "$profile_proxy_router_traffic"
-		printf 'profile_transparent_proxy_port=%s\n' "$profile_transparent_proxy_port"
-		printf 'profile_probe_enabled=%s\n' "$profile_probe_enabled"
-		printf 'profile_probe_port=%s\n' "$profile_probe_port"
-		printf 'profile_force_proxy_domains=%s\n' "$profile_force_domains"
-		printf 'profile_engine=%s\n' "$profile_engine"
+		active_profile_read "$row"
+		printf 'profile_direct_dns=%s\n' "$direct_dns"
+		printf 'profile_transparent_proxy_ports=%s\n' "$proxy_ports"
+		printf 'profile_bypass_china=%s\n' "$bypass_china"
+		printf 'profile_use_v2ray_dns=%s\n' "$use_v2ray_dns"
+		printf 'profile_mosdns_enabled=%s\n' "$mosdns_enabled"
+		printf 'profile_mosdns_domains=%s\n' "$mosdns_domains"
+		printf 'profile_proxy_router_traffic=%s\n' "$proxy_router_traffic"
+		printf 'profile_transparent_proxy_port=%s\n' "$transparent_proxy_port"
+		printf 'profile_probe_enabled=%s\n' "$probe_enabled"
+		printf 'profile_probe_port=%s\n' "$probe_port"
+		printf 'profile_force_proxy_domains=%s\n' "$force_proxy_domains"
+		printf 'profile_engine=%s\n' "$engine"
 	fi
 }
 

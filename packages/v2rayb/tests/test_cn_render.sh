@@ -20,12 +20,16 @@ export V2RAYB_SCHEMA="$ROOT/files/etc/v2rayB/schema.sql"
 export V2RAYB_STATE_DIR="$TEST_DIR/runtime"
 export V2RAYB_RULE_DIR="$TEST_DIR-rules"
 export V2RAYB_SQLITE3="$ROOT/tests/sqlite3-wrapper.py"
+export V2RAYB_PROFILE_JSON_READER="$ROOT/tests/profile-json-read"
 
 ctl="$ROOT/files/usr/libexec/v2rayB/v2rayBctl"
 "$ctl" init-db
 "$ctl" add-node hk vless hk.example.com 443 '{"settings":{"vnext":[{"address":"hk.example.com","port":443,"users":[{"id":"00000000-0000-0000-0000-000000000000","encryption":"none"}]}]},"streamSettings":{"network":"tcp"}}' >/dev/null
-"$ctl" add-profile hk-profile 1 >/dev/null
+"$ctl" add-profile hk-profile 1 223.5.5.5:53 '80,443,8080,8443' 1 1 0 'xn--ngstr-lra8j.com' '' 0 12345 1 12346 v2ray '' >/dev/null
 "$ctl" apply-draft
+"$ctl" render-all
+! grep -q 'full:v2ray' "$TEST_DIR/runtime/active/v2ray.json"
+! grep -q 'full:xray' "$TEST_DIR/runtime/active/v2ray.json"
 "$ctl" render-nft
 nft_file="$TEST_DIR/runtime/active/nftables.nft"
 grep -q 'set direct_static4 { type ipv4_addr; flags interval; elements = { 1.0.1.0-1.0.1.255, 1.0.2.0-1.0.3.255 }; }' "$nft_file"

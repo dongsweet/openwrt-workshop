@@ -2,6 +2,7 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+export V2RAYB_PROFILE_JSON_READER="$ROOT/tests/profile-json-read"
 TEST_DIR=${TMPDIR:-/tmp}/v2rayB-apply-job-test-$$
 BIN="$TEST_DIR/bin"
 mkdir -p "$BIN" "$TEST_DIR/rules" "$TEST_DIR/runtime"

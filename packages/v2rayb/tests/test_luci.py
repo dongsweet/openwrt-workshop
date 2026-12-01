@@ -159,11 +159,18 @@ def main():
     assert "printf 'bypass_sources4=%s\\n'" in ctl_source
     assert "printf 'draft_bypass_sources4=%s\\n'" in ctl_source
     assert 'ip saddr @bypass_source4 return' in ctl_source
+    assert "active_profile_read()" in ctl_source
+    assert "SELECT json_object(" in ctl_source
+    assert "'protocol', n.protocol" in ctl_source
+    assert '"$PROFILE_JSON_READER" "$profile_values"' in ctl_source
+    assert "while IFS='=' read -r profile_key profile_value" not in ctl_source
+    assert "char(124)" not in ctl_source
+    assert "json(result.output)" in rpc_source
     assert "Profile policy" in view_source
     assert "Proxy router-originated TCP" in view_source
     assert "Includes TCP connections started by this router. UDP and DNS are not proxied." in view_source
     assert "proxy_router_traffic" in rpc_source
-    assert "proxy_router_traffic=' || COALESCE(pol.proxy_router_traffic, 0)" in ctl_source
+    assert "'proxy_router_traffic', COALESCE(pol.proxy_router_traffic, 0)" in ctl_source
     assert "type nat hook output priority -100" in ctl_source
     assert "meta skuid %s return" in ctl_source
     init_source = (FILES / "etc/init.d/v2rayB").read_text(encoding="utf-8")
@@ -288,7 +295,8 @@ def main():
     assert "callSetSetting('force_proxy_domains'" not in view_source
     assert "field(_('Force proxy domains'), forceProxyDomains" in view_source
     assert "force_proxy_domains: forcedDomains" in view_source
-    assert "force_proxy_domains: fields.force_proxy_domains || ''" in rpc_source
+    assert "force_proxy_domains: '' + (profile.force_proxy_domains ?? '')" in rpc_source
+    assert "let fields = {};" not in rpc_source
     assert "Force proxy domains require V2Ray DNS as the dnsmasq default" in rpc_source
     assert "force proxy domains require V2Ray DNS as the dnsmasq default" in ctl_source
     assert "Direct match: Direct DNS + direct sets." in view_source
@@ -480,7 +488,7 @@ def main():
     assert "profile.probe_port, profile.engine, profile.force_proxy_domains" in view_source
     assert "let old_profile = replace(before.output" not in rpc_source
     assert "let new_profile = replace(status.output" not in rpc_source
-    assert "engine: fields.engine || 'v2ray'" in rpc_source
+    assert "engine: '' + profile.engine" in rpc_source
     assert "callSetSetting('active_engine'" not in view_source
     assert "get-active-engine" in ctl_source
     assert "engine=$(sql_quote \"$engine\")" in ctl_source

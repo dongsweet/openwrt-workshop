@@ -2,6 +2,7 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+export V2RAYB_PROFILE_JSON_READER="$ROOT/tests/profile-json-read"
 TEST_DIR=${TMPDIR:-/tmp}/v2rayB-draft-test-$$
 mkdir -p "$TEST_DIR"
 trap 'rm -rf "$TEST_DIR"' EXIT HUP INT TERM
@@ -48,7 +49,7 @@ staged_source_id="$("$sqlite" "$V2RAYB_DB" "SELECT id FROM sources WHERE type='s
 draft_version="$("$sqlite" "$V2RAYB_DB" "SELECT value FROM settings WHERE key='draft_config_version';")"
 [ "$draft_version" -gt "$applied_version" ]
 "$ctl" list-nodes | grep -q 'draft-name.*draft.example.com.*8443'
-"$ctl" get-profile 1 | grep -q '^name=draft-profile$'
+"$ctl" get-profile 1 | python3 "$ROOT/tests/profile-json-assert.py" name draft-profile
 "$ctl" get-applied-profile | grep -q '^1	original-profile	'
 ! "$ctl" get-applied-profile | grep -q 'draft-profile'
 
@@ -115,7 +116,7 @@ service_version="$("$sqlite" "$V2RAYB_DB" "SELECT value FROM settings WHERE key=
 
 # Force-proxy domains are owned by the profile policy and follow draft/apply/revert.
 "$ctl" update-profile 1 original-profile 1 223.5.5.5:53 '80,443' 1 1 1 'xn--ngstr-lra8j.com' '' 0 12345 1 12346 '' 'Services.GoogleApis.CN example.com' >/dev/null
-"$ctl" get-profile 1 | grep -q '^force_proxy_domains=services.googleapis.cn,example.com$'
+"$ctl" get-profile 1 | python3 "$ROOT/tests/profile-json-assert.py" force_proxy_domains services.googleapis.cn,example.com
 "$ctl" get-applied-profile | grep -q '^1	original-profile	'
 "$ctl" get-applied-profile | grep -vq 'services.googleapis.cn,example.com$'
 "$ctl" revert-draft

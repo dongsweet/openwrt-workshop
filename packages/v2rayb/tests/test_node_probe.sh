@@ -2,6 +2,7 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+export V2RAYB_PROFILE_JSON_READER="$ROOT/tests/profile-json-read"
 TEST_DIR=$(printenv TMPDIR 2>/dev/null || printf /tmp)/v2rayB-node-probe-test-$$
 mkdir -p "$TEST_DIR/bin"
 trap 'rm -rf "$TEST_DIR"' EXIT HUP INT TERM

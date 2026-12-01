@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=v2rayb
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=170
+PKG_RELEASE:=171
 PKG_MAINTAINER:=local
 PKG_LICENSE:=MIT
 PKGARCH:=all
@@ -17,7 +17,7 @@ define Package/v2rayb
   SECTION:=net
   CATEGORY:=Network
   TITLE:=v2rayB unified proxy control plane
-  DEPENDS:=+sqlite3-cli +v2ray-core +v2ray-geoip +xray-core +mosdns +nftables-json +bind-dig +curl +coreutils-base64
+  DEPENDS:=+sqlite3-cli +v2ray-core +v2ray-geoip +xray-core +mosdns +nftables-json +bind-dig +curl +coreutils-base64 +ucode +ucode-mod-fs
 endef
 
 define Package/v2rayb/description
@@ -41,6 +41,7 @@ define Package/v2rayb/install
 	$(INSTALL_BIN) ./files/usr/libexec/v2rayB/v2rayBctl $(1)/usr/libexec/v2rayB/
 	$(INSTALL_BIN) ./files/usr/libexec/v2rayB/v2rayB-subscription $(1)/usr/libexec/v2rayB/
 	$(INSTALL_BIN) ./files/usr/libexec/v2rayB/v2rayB-subscription-download $(1)/usr/libexec/v2rayB/
+	$(INSTALL_BIN) ./files/usr/libexec/v2rayB/v2rayB-profile-json-read $(1)/usr/libexec/v2rayB/
 	$(INSTALL_BIN) ./files/usr/libexec/v2rayB/v2rayB-cn-ip-update $(1)/usr/libexec/v2rayB/
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) ./files/usr/bin/v2rayB-watchdog $(1)/usr/bin/
