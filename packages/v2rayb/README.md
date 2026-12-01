@@ -219,8 +219,22 @@ action and an explicit `resume` are also available.
 
 Each profile also selects the intercepted TCP destination ports, its transparent
 proxy listener port (default `12345`), and its optional connectivity-probe port
-(default `12346`). China IP traffic can use V2Ray's `geoip:cn` direct outbound
-rule.
+(default `12346`). When **Bypass China IP** is enabled, the packaged APNIC
+`CN` IPv4 ranges are loaded into `direct_static4`, which returns before traffic
+is redirected to the engine. The engine also retains `geoip:cn -> direct` for
+any remaining mainland destinations. Disabling the profile option leaves the
+static set empty and sends intercepted traffic through the proxy.
+
+The bundled table can be refreshed atomically from APNIC:
+
+```sh
+/usr/libexec/v2rayB/v2rayB-cn-ip-update --refresh
+```
+
+`--refresh` also refreshes the live nftables set when the service is in proxy
+mode. Package installation is offline: it restores the bundled table if an
+older conffile is empty or incomplete. Only the explicit `--refresh` command
+downloads current APNIC data.
 
 ## Test Scope
 

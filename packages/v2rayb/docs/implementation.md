@@ -8,6 +8,11 @@ builds both the core and LuCI packages.
 - SQLite-backed manual nodes, profiles, and runtime settings.
 - Generated proxy-engine and MosDNS configs under `/tmp/v2rayB/active/`.
 - A global IPv4/CIDR source bypass that preserves policy-routed LAN traffic.
+- A packaged APNIC `CN` IPv4 range table loaded into `direct_static4` when the
+  active profile enables **Bypass China IP**. The nftables prerouting and
+  router-output chains return this set before REDIRECT, so mainland
+  destinations avoid the engine. The table is generated atomically by
+  `v2rayB-cn-ip-update`; `--refresh` also reapplies live nftables takeover.
 - A per-profile force-proxy domain list backed by tunnel-DNS resolution,
   dnsmasq nftset population, and nftables rules ordered before direct/pass
   returns. Each forced domain uses `server=/domain/#` so a same-domain domestic

@@ -1785,7 +1785,7 @@ nft_element_list() {
 			if ($0 == "" || $0 ~ /^#/)
 				next
 			element = $1
-			if (element !~ /^[0-9A-Fa-f:.\/]+$/)
+			if (element !~ /^[0-9A-Fa-f:.\/-]+$/)
 				next
 			if (n++)
 				printf ", "
@@ -1852,8 +1852,12 @@ EOF
 	done
 	sort -u "$pass4_file" -o "$pass4_file"
 	sort -u "$pass6_file" -o "$pass6_file"
-	direct4_static_elements="$(nft_element_list "$RULE_DIR/direct_ipv4.txt")"
-	direct6_static_elements="$(nft_element_list "$RULE_DIR/direct_ipv6.txt")"
+	direct4_static_elements=""
+	direct6_static_elements=""
+	if [ "$bypass_china" = 1 ]; then
+		direct4_static_elements="$(nft_element_list "$RULE_DIR/direct_ipv4.txt")"
+		direct6_static_elements="$(nft_element_list "$RULE_DIR/direct_ipv6.txt")"
+	fi
 	pass4_elements="$(nft_element_list "$pass4_file" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
 	pass6_elements="$(nft_element_list "$pass6_file" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
 	bypass_sources="$(normalize_bypass_sources "$(setting bypass_sources4)")"
