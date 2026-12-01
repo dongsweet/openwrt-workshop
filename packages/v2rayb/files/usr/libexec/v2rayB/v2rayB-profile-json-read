@@ -4,7 +4,7 @@
 
 const fs = require('fs');
 
-if (ARGC < 2)
+if (length(ARGV) < 1)
 	exit(2);
 
 let source = ARGV[0];
