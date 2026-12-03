@@ -409,6 +409,7 @@ draft_pending() {
 	[ "$(setting service_enabled)" != "$(setting draft_service_enabled)" ] && return 0
 	[ "$(setting direct_dns_upstreams)" != "$(setting draft_direct_dns_upstreams)" ] && return 0
 	[ "$(setting bypass_sources4)" != "$(setting draft_bypass_sources4)" ] && return 0
+	[ "$(setting auto_pass_node_endpoints)" != "$(setting draft_auto_pass_node_endpoints)" ] && return 0
 	[ "$(setting watchdog_enabled)" != "$(setting draft_watchdog_enabled)" ] && return 0
 	[ "$(setting watchdog_auto_recover)" != "$(setting draft_watchdog_auto_recover)" ] && return 0
 	[ "$(setting watchdog_restart_engine)" != "$(setting draft_watchdog_restart_engine)" ] && return 0
@@ -427,11 +428,12 @@ begin_draft() {
 		INSERT INTO draft_nodes(id,source_id,name,protocol,server,port,data_json,enabled,last_latency_ms,last_checked_at,last_error,created_at,updated_at) SELECT id,source_id,name,protocol,server,port,data_json,enabled,last_latency_ms,last_checked_at,last_error,created_at,updated_at FROM nodes;
 		INSERT INTO draft_profiles(id,name,engine,policy_id,engine_options_json,enabled,created_at,updated_at) SELECT id,name,engine,policy_id,engine_options_json,enabled,created_at,updated_at FROM profiles;
 		INSERT INTO draft_profile_nodes(profile_id,node_id,role,priority) SELECT profile_id,node_id,role,priority FROM profile_nodes;
-		DELETE FROM settings WHERE key IN ('draft_active_profile','draft_service_enabled','draft_direct_dns_upstreams','draft_bypass_sources4','draft_watchdog_enabled','draft_watchdog_auto_recover','draft_watchdog_restart_engine');
+		DELETE FROM settings WHERE key IN ('draft_active_profile','draft_service_enabled','draft_direct_dns_upstreams','draft_bypass_sources4','draft_auto_pass_node_endpoints','draft_watchdog_enabled','draft_watchdog_auto_recover','draft_watchdog_restart_engine');
 		INSERT INTO settings(key,value,updated_at) SELECT 'draft_active_profile',value,CURRENT_TIMESTAMP FROM settings WHERE key='active_profile';
 		INSERT INTO settings(key,value,updated_at) SELECT 'draft_service_enabled',value,CURRENT_TIMESTAMP FROM settings WHERE key='service_enabled';
 		INSERT INTO settings(key,value,updated_at) SELECT 'draft_direct_dns_upstreams',value,CURRENT_TIMESTAMP FROM settings WHERE key='direct_dns_upstreams';
 		INSERT INTO settings(key,value,updated_at) SELECT 'draft_bypass_sources4',value,CURRENT_TIMESTAMP FROM settings WHERE key='bypass_sources4';
+		INSERT INTO settings(key,value,updated_at) SELECT 'draft_auto_pass_node_endpoints',value,CURRENT_TIMESTAMP FROM settings WHERE key='auto_pass_node_endpoints';
 		INSERT INTO settings(key,value,updated_at) SELECT 'draft_watchdog_enabled',value,CURRENT_TIMESTAMP FROM settings WHERE key='watchdog_enabled';
 		INSERT INTO settings(key,value,updated_at) SELECT 'draft_watchdog_auto_recover',value,CURRENT_TIMESTAMP FROM settings WHERE key='watchdog_auto_recover';
 		INSERT INTO settings(key,value,updated_at) SELECT 'draft_watchdog_restart_engine',value,CURRENT_TIMESTAMP FROM settings WHERE key='watchdog_restart_engine';
@@ -479,6 +481,7 @@ discard_drafts() {
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='service_enabled'),'0'),updated_at=CURRENT_TIMESTAMP WHERE key='draft_service_enabled';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='direct_dns_upstreams'),'223.5.5.5:53'),updated_at=CURRENT_TIMESTAMP WHERE key='draft_direct_dns_upstreams';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='bypass_sources4'),''),updated_at=CURRENT_TIMESTAMP WHERE key='draft_bypass_sources4';
+		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='auto_pass_node_endpoints'),'0'),updated_at=CURRENT_TIMESTAMP WHERE key='draft_auto_pass_node_endpoints';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='watchdog_enabled'),'1'),updated_at=CURRENT_TIMESTAMP WHERE key='draft_watchdog_enabled';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='watchdog_auto_recover'),'1'),updated_at=CURRENT_TIMESTAMP WHERE key='draft_watchdog_auto_recover';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='watchdog_restart_engine'),'1'),updated_at=CURRENT_TIMESTAMP WHERE key='draft_watchdog_restart_engine';
@@ -624,9 +627,9 @@ ensure_db() {
 		version=13
 	fi
 	[ "$version" = 13 ] || die "unsupported database schema version: $version"
-	missing_settings="$(db_sql "SELECT COUNT(*) FROM (SELECT 'service_enabled' AS key UNION ALL SELECT 'draft_service_enabled' UNION ALL SELECT 'watchdog_enabled' UNION ALL SELECT 'draft_watchdog_enabled' UNION ALL SELECT 'watchdog_auto_recover' UNION ALL SELECT 'draft_watchdog_auto_recover' UNION ALL SELECT 'watchdog_restart_engine' UNION ALL SELECT 'draft_watchdog_restart_engine' UNION ALL SELECT 'applied_config_version' UNION ALL SELECT 'draft_config_version' UNION ALL SELECT 'draft_pending' UNION ALL SELECT 'draft_active_profile' UNION ALL SELECT 'direct_dns_upstreams' UNION ALL SELECT 'draft_direct_dns_upstreams' UNION ALL SELECT 'bypass_sources4' UNION ALL SELECT 'draft_bypass_sources4') required WHERE NOT EXISTS (SELECT 1 FROM settings s WHERE s.key=required.key);" | tr -d '[:space:]')"
+	missing_settings="$(db_sql "SELECT COUNT(*) FROM (SELECT 'service_enabled' AS key UNION ALL SELECT 'draft_service_enabled' UNION ALL SELECT 'watchdog_enabled' UNION ALL SELECT 'draft_watchdog_enabled' UNION ALL SELECT 'watchdog_auto_recover' UNION ALL SELECT 'draft_watchdog_auto_recover' UNION ALL SELECT 'watchdog_restart_engine' UNION ALL SELECT 'draft_watchdog_restart_engine' UNION ALL SELECT 'applied_config_version' UNION ALL SELECT 'draft_config_version' UNION ALL SELECT 'draft_pending' UNION ALL SELECT 'draft_active_profile' UNION ALL SELECT 'direct_dns_upstreams' UNION ALL SELECT 'draft_direct_dns_upstreams' UNION ALL SELECT 'bypass_sources4' UNION ALL SELECT 'draft_bypass_sources4' UNION ALL SELECT 'auto_pass_node_endpoints' UNION ALL SELECT 'draft_auto_pass_node_endpoints') required WHERE NOT EXISTS (SELECT 1 FROM settings s WHERE s.key=required.key);" | tr -d '[:space:]')"
 	if [ "$missing_settings" -gt 0 ] 2>/dev/null; then
-		db_sql "INSERT OR IGNORE INTO settings(key, value) VALUES ('service_enabled', '0'), ('draft_service_enabled', '0'), ('watchdog_enabled', '1'), ('draft_watchdog_enabled', '1'), ('watchdog_auto_recover', '1'), ('draft_watchdog_auto_recover', '1'), ('watchdog_restart_engine', '1'), ('draft_watchdog_restart_engine', '1'), ('applied_config_version', '1'), ('draft_config_version', '1'), ('draft_pending', '0'), ('draft_active_profile', ''), ('direct_dns_upstreams', '223.5.5.5:53'), ('draft_direct_dns_upstreams', '223.5.5.5:53'), ('bypass_sources4', ''), ('draft_bypass_sources4', '');"
+		db_sql "INSERT OR IGNORE INTO settings(key, value) VALUES ('service_enabled', '0'), ('draft_service_enabled', '0'), ('watchdog_enabled', '1'), ('draft_watchdog_enabled', '1'), ('watchdog_auto_recover', '1'), ('draft_watchdog_auto_recover', '1'), ('watchdog_restart_engine', '1'), ('draft_watchdog_restart_engine', '1'), ('applied_config_version', '1'), ('draft_config_version', '1'), ('draft_pending', '0'), ('draft_active_profile', ''), ('direct_dns_upstreams', '223.5.5.5:53'), ('draft_direct_dns_upstreams', '223.5.5.5:53'), ('bypass_sources4', ''), ('draft_bypass_sources4', ''), ('auto_pass_node_endpoints', '0'), ('draft_auto_pass_node_endpoints', '0');"
 	fi
 	legacy_settings="$(db_sql "SELECT COUNT(*) FROM settings WHERE key IN ('direct_dns','transparent_proxy_ports','draft_direct_dns','draft_transparent_proxy_ports');" | tr -d '[:space:]')"
 	if [ "$legacy_settings" -gt 0 ] 2>/dev/null; then
@@ -693,12 +696,12 @@ cmd_set_setting() {
 			value="$(normalize_bypass_sources "$value")"
 			validate_bypass_sources "$value" || die "invalid bypass source IPv4/CIDR list"
 			;;
-		watchdog_enabled|watchdog_auto_recover|watchdog_restart_engine)
+		watchdog_enabled|watchdog_auto_recover|watchdog_restart_engine|auto_pass_node_endpoints)
 			case "$value" in 0|1) ;; *) die "$key must be 0 or 1" ;; esac
 			;;
 		esac
 	case "$key" in
-		active_profile|service_enabled|direct_dns_upstreams|bypass_sources4|watchdog_enabled|watchdog_auto_recover|watchdog_restart_engine)
+		active_profile|service_enabled|direct_dns_upstreams|bypass_sources4|auto_pass_node_endpoints|watchdog_enabled|watchdog_auto_recover|watchdog_restart_engine)
 			draft_change_begin
 			set_draft_setting "$key" "$value"
 			draft_change_commit
@@ -1213,6 +1216,7 @@ cmd_apply_draft() {
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='draft_service_enabled'),value),updated_at=CURRENT_TIMESTAMP WHERE key='service_enabled';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='draft_direct_dns_upstreams'),value),updated_at=CURRENT_TIMESTAMP WHERE key='direct_dns_upstreams';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='draft_bypass_sources4'),value),updated_at=CURRENT_TIMESTAMP WHERE key='bypass_sources4';
+		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='draft_auto_pass_node_endpoints'),value),updated_at=CURRENT_TIMESTAMP WHERE key='auto_pass_node_endpoints';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='draft_watchdog_enabled'),value),updated_at=CURRENT_TIMESTAMP WHERE key='watchdog_enabled';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='draft_watchdog_auto_recover'),value),updated_at=CURRENT_TIMESTAMP WHERE key='watchdog_auto_recover';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='draft_watchdog_restart_engine'),value),updated_at=CURRENT_TIMESTAMP WHERE key='watchdog_restart_engine';
@@ -1859,6 +1863,29 @@ first_direct_dns_upstream() {
 	direct_dns_upstreams | awk -F ',' 'NF { print $1; exit }'
 }
 
+append_pass_host() {
+	pass_host="$1"
+	[ -n "$pass_host" ] || return 0
+	case "$pass_host" in
+		*:*)
+			printf '%s\n' "$pass_host" >> "$pass6_file"
+			;;
+		*[!0-9.]*)
+			dig +short +time=2 +tries=1 @127.0.0.1 "$pass_host" A 2>/dev/null |
+				awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print }' >> "$pass4_file" || :
+			dig +short +time=2 +tries=1 @127.0.0.1 "$pass_host" AAAA 2>/dev/null |
+				awk '/:/ { print }' >> "$pass6_file" || :
+			;;
+		*)
+			printf '%s\n' "$pass_host" >> "$pass4_file"
+			;;
+	esac
+}
+
+node_endpoint_hosts() {
+	db_sql "SELECT server FROM nodes WHERE enabled=1 ORDER BY id;"
+}
+
 subscription_hosts() {
 	db_sql "SELECT url FROM sources WHERE type='subscription' AND url IS NOT NULL ORDER BY id;" | awk '
 		{
@@ -2003,37 +2030,15 @@ cmd_render_nft() {
 	pass6_file="$ACTIVE_DIR/pass6.tmp.$$"
 	: > "$pass4_file"
 	: > "$pass6_file"
-	case "$server" in
-		*:*)
-			printf '%s\n' "$server" >> "$pass6_file"
-			;;
-		*[!0-9.]*)
-			dig +short +time=2 +tries=1 @127.0.0.1 "$server" A 2>/dev/null |
-				awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print }' >> "$pass4_file" || :
-			dig +short +time=2 +tries=1 @127.0.0.1 "$server" AAAA 2>/dev/null |
-				awk '/:/ { print }' >> "$pass6_file" || :
-			;;
-		*)
-			printf '%s\n' "$server" >> "$pass4_file"
-			;;
-	esac
+	append_pass_host "$server"
 	subscription_hosts | while IFS= read -r subscription_host; do
-		[ -n "$subscription_host" ] || continue
-		case "$subscription_host" in
-			*:*)
-				printf '%s\n' "$subscription_host" >> "$pass6_file"
-				;;
-			*[!0-9.]*)
-				dig +short +time=2 +tries=1 @127.0.0.1 "$subscription_host" A 2>/dev/null |
-					awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print }' >> "$pass4_file" || :
-				dig +short +time=2 +tries=1 @127.0.0.1 "$subscription_host" AAAA 2>/dev/null |
-					awk '/:/ { print }' >> "$pass6_file" || :
-				;;
-			*)
-				printf '%s\n' "$subscription_host" >> "$pass4_file"
-				;;
-		esac
+		append_pass_host "$subscription_host"
 	done
+	if [ "$(setting auto_pass_node_endpoints)" = 1 ]; then
+		node_endpoint_hosts | while IFS= read -r node_endpoint_host; do
+			append_pass_host "$node_endpoint_host"
+		done
+	fi
 	sort -u "$pass4_file" -o "$pass4_file"
 	sort -u "$pass6_file" -o "$pass6_file"
 	direct4_static_elements=""
@@ -2806,6 +2811,8 @@ cmd_status() {
 	printf 'draft_direct_dns_upstreams=%s\n' "$(setting draft_direct_dns_upstreams)"
 	printf 'bypass_sources4=%s\n' "$(setting bypass_sources4)"
 	printf 'draft_bypass_sources4=%s\n' "$(setting draft_bypass_sources4)"
+	printf 'auto_pass_node_endpoints=%s\n' "$(setting auto_pass_node_endpoints)"
+	printf 'draft_auto_pass_node_endpoints=%s\n' "$(setting draft_auto_pass_node_endpoints)"
 	printf 'active_engine=%s\n' "$(selected_engine)"
 	printf 'active_profile=%s\n' "$(setting active_profile)"
 	printf 'service_enabled=%s\n' "$(setting service_enabled)"

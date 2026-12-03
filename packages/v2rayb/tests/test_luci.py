@@ -156,6 +156,11 @@ def main():
     assert "callSetSetting('bypass_sources4'" in view_source
     assert "pageView.bypassSourcesDirty" in view_source
     assert "normalizeBypassSourcesValue" in view_source
+    assert "autoPassNodeEndpointsDirty" in view_source
+    assert "callSetSetting('auto_pass_node_endpoints'" in view_source
+    assert "auto_pass_node_endpoints" in rpc_source
+    assert "node_endpoint_hosts()" in ctl_source
+    assert 'if [ "$(setting auto_pass_node_endpoints)" = 1 ]; then' in ctl_source
     assert "printf 'bypass_sources4=%s\\n'" in ctl_source
     assert "printf 'draft_bypass_sources4=%s\\n'" in ctl_source
     assert 'ip saddr @bypass_source4 return' in ctl_source

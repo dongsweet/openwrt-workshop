@@ -225,6 +225,12 @@ is redirected to the engine. The engine also retains `geoip:cn -> direct` for
 any remaining mainland destinations. Disabling the profile option leaves the
 static set empty and sends intercepted traffic through the proxy.
 
+The global **Automatically pass all node and subscription endpoints** option
+adds every enabled node server and every subscription URL host to the nftables
+`pass` set. This covers manual nodes, nodes imported by subscriptions, and
+inactive profiles without changing the selected proxy. The active node and
+subscription hosts remain in `pass` even when the option is disabled.
+
 The bundled table can be refreshed atomically from APNIC:
 
 ```sh

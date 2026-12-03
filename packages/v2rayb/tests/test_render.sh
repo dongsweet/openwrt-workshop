@@ -26,6 +26,10 @@ while [ "$#" -gt 0 ]; do
 done
 if [ "$name" = subscriptions.example.com ]; then
 	if [ "$type" = A ]; then printf '%s\n' 192.0.2.44; else printf '%s\n' 2001:db8::44; fi
+elif [ "$name" = spare.example.com ]; then
+	[ "$type" != A ] || printf '%s\n' 192.0.2.45
+elif [ "$name" = subscription-node.example.com ]; then
+	[ "$type" != A ] || printf '%s\n' 192.0.2.46
 fi
 EOF
 chmod +x "$TEST_DIR/bin/dig"
@@ -35,8 +39,11 @@ ctl="$ROOT/files/usr/libexec/v2rayB/v2rayBctl"
 "$ctl" init-db
 "$ctl" add-source subscription sub https://subscriptions.example.com/api/v1/sub/v2ray auto 1
 "$ctl" add-node hk vless hk2.example.com 443 '{"marker":"a=b","settings":{"vnext":[{"address":"hk2.example.com","port":443,"users":[{"id":"00000000-0000-0000-0000-000000000000","encryption":"none"}]}]},"streamSettings":{"network":"tcp"}}'
+"$ctl" add-node spare vless spare.example.com 443 '{"settings":{"vnext":[{"address":"spare.example.com","port":443,"users":[{"id":"00000000-0000-0000-0000-000000000000","encryption":"none"}]}]},"streamSettings":{"network":"tcp"}}' >/dev/null
 "$ctl" add-profile hk-profile 1 >/dev/null
 "$ctl" apply-draft
+subscription_source_id="$("$V2RAYB_SQLITE3" "$V2RAYB_DB" "SELECT id FROM sources WHERE name='sub';")"
+"$V2RAYB_SQLITE3" "$V2RAYB_DB" "INSERT INTO nodes(source_id,name,protocol,server,port,data_json) VALUES($subscription_source_id,'subscription-node','vless','subscription-node.example.com',443,'{}');"
 if "$ctl" add-profile hk-profile 1 >/dev/null 2>&1; then
 	echo "duplicate profile name unexpectedly accepted" >&2
 	exit 1
@@ -69,6 +76,8 @@ grep -q 'set direct_static4' "$TEST_DIR/runtime/active/nftables.nft"
 ! grep -q 'elements = { *}' "$TEST_DIR/runtime/active/nftables.nft"
 grep -q 'flags timeout; timeout 12h' "$TEST_DIR/runtime/active/nftables.nft"
 grep -q 'set pass { type ipv4_addr; flags interval; elements = { 192.0.2.44 }; }' "$TEST_DIR/runtime/active/nftables.nft"
+! grep -q '192.0.2.45' "$TEST_DIR/runtime/active/nftables.nft"
+! grep -q '192.0.2.46' "$TEST_DIR/runtime/active/nftables.nft"
 ! grep -q 'hk2.example.com' "$TEST_DIR/runtime/active/nftables.nft"
 grep -q 'set pass6 { type ipv6_addr; flags interval; elements = { 2001:db8::44 }; }' "$TEST_DIR/runtime/active/nftables.nft"
 ! grep -q 'chain output' "$TEST_DIR/runtime/active/nftables.nft"
@@ -78,6 +87,19 @@ grep -q 'tcp dport { 80, 443, 8080, 8443 } redirect to :12345' "$TEST_DIR/runtim
 grep -q '"tag":"health-in","listen":"127.0.0.1","port":12346' "$TEST_DIR/runtime/active/v2ray.json"
 grep -q '"inboundTag":\["dns-in","health-in"\]' "$TEST_DIR/runtime/active/v2ray.json"
 grep -q 'table inet v2rayB' "$TEST_DIR/runtime/active/nftables.nft"
+
+"$ctl" status | grep -q '^auto_pass_node_endpoints=0$'
+"$ctl" status | grep -q '^draft_auto_pass_node_endpoints=0$'
+"$ctl" set-setting auto_pass_node_endpoints 1
+"$ctl" status | grep -q '^auto_pass_node_endpoints=0$'
+"$ctl" status | grep -q '^draft_auto_pass_node_endpoints=1$'
+"$ctl" apply-draft
+"$ctl" render-all
+grep -q 'set pass { type ipv4_addr; flags interval; elements = { 192.0.2.44, 192.0.2.45, 192.0.2.46 }; }' "$TEST_DIR/runtime/active/nftables.nft"
+"$ctl" status | grep -q '^auto_pass_node_endpoints=1$'
+"$ctl" set-setting auto_pass_node_endpoints 0
+"$ctl" apply-draft
+"$ctl" render-all
 
 "$ctl" set-setting bypass_sources4 '192.168.101.229 10.0.0.0/24,192.168.101.229'
 "$ctl" status | grep -q '^bypass_sources4=$'

@@ -180,7 +180,9 @@ INSERT OR IGNORE INTO settings(key, value) VALUES
     ('v2ray_dns_listen', '127.0.0.1#5353'),
     ('direct_dns_upstreams', '223.5.5.5:53'),
     ('bypass_sources4', ''),
-    ('draft_bypass_sources4', '');
+    ('draft_bypass_sources4', ''),
+    ('auto_pass_node_endpoints', '0'),
+    ('draft_auto_pass_node_endpoints', '0');
 
 INSERT OR IGNORE INTO schema_migrations(version) VALUES (1);
 INSERT OR IGNORE INTO schema_migrations(version) VALUES (2);

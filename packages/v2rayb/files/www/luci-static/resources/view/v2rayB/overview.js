@@ -127,6 +127,8 @@ const _zh = {
 	'APNIC prefilter off': 'APNIC 前置过滤已关闭',
 	'APNIC China IPv4': 'APNIC 中国 IPv4',
 	'Update APNIC': '更新 APNIC',
+	'Automatically pass all node and subscription endpoints': '自动放行所有节点与订阅端点',
+	'Adds every enabled node server plus all subscription URL hosts to the nftables pass set. The active node and subscription hosts remain protected when this option is disabled.': '将所有已启用节点服务器和订阅 URL 主机加入 nftables pass 集合。关闭时仍保留当前节点与订阅 URL 的现有放行保护。',
 	'Bypass source IPv4/CIDR': '绕过代理的源 IPv4/CIDR',
 	'LAN sources listed here return before transparent proxy redirection and keep their normal policy routing. One IPv4 address or CIDR per line; empty disables the bypass.': '此处列出的局域网源地址会在透明代理重定向前返回，并继续使用原有策略路由。每行一个 IPv4 地址或 CIDR；留空表示关闭绕过。',
 	'China IP direct': '中国 IP 直连',
@@ -1385,6 +1387,12 @@ return view.extend({
 		const serviceEnabled = checkbox({}, configuredServiceEnabled);
 		pageView.serviceEnabledDesired = configuredServiceEnabled;
 		pageView.serviceEnabledDirty = false;
+		const configuredAutoPassNodeEndpoints = draftPending
+			? status.draft_auto_pass_node_endpoints === '1'
+			: status.auto_pass_node_endpoints === '1';
+		const autoPassNodeEndpoints = checkbox({}, configuredAutoPassNodeEndpoints);
+		pageView.autoPassNodeEndpointsDesired = configuredAutoPassNodeEndpoints;
+		pageView.autoPassNodeEndpointsDirty = false;
 		const configuredWatchdogEnabled = draftPending
 			? status.draft_watchdog_enabled !== '0'
 			: status.watchdog_enabled !== '0';
@@ -1473,7 +1481,7 @@ return view.extend({
 			return this.serviceEnabledDirty || this.watchdogEnabledDirty ||
 				this.watchdogAutoRecoverDirty || this.watchdogRestartEngineDirty ||
 				this.activeProfileDirty || this.directDnsDirty || this.bypassSourcesDirty ||
-				this.pendingOperations.length > 0;
+				this.autoPassNodeEndpointsDirty || this.pendingOperations.length > 0;
 		};
 		pageView.refreshActiveProfileSelect = function() {
 			const current = String(activeProfile || '');
@@ -1495,6 +1503,9 @@ return view.extend({
 				chain = chain.then(() => callSetSetting('direct_dns_upstreams', this.directDnsDesired));
 			if (this.bypassSourcesDirty)
 				chain = chain.then(() => callSetSetting('bypass_sources4', this.bypassSourcesDesired));
+			if (this.autoPassNodeEndpointsDirty)
+				chain = chain.then(() => callSetSetting('auto_pass_node_endpoints',
+					this.autoPassNodeEndpointsDesired ? '1' : '0'));
 			for (const operation of this.pendingOperations)
 				chain = chain.then(result => {
 					if (result && result.success === false)
@@ -1513,6 +1524,7 @@ return view.extend({
 					this.watchdogRestartEngineDirty = false;
 					this.directDnsDirty = false;
 					this.bypassSourcesDirty = false;
+					this.autoPassNodeEndpointsDirty = false;
 					this.pendingOperations = [];
 				}
 				return result;
@@ -1549,6 +1561,11 @@ return view.extend({
 		serviceEnabled.addEventListener('change', () => {
 			pageView.serviceEnabledDesired = serviceEnabled.checked;
 			pageView.serviceEnabledDirty = serviceEnabled.checked !== configuredServiceEnabled;
+			updateLocalChangesNotice();
+		});
+		autoPassNodeEndpoints.addEventListener('change', () => {
+			pageView.autoPassNodeEndpointsDesired = autoPassNodeEndpoints.checked;
+			pageView.autoPassNodeEndpointsDirty = autoPassNodeEndpoints.checked !== configuredAutoPassNodeEndpoints;
 			updateLocalChangesNotice();
 		});
 		watchdogEnabled.addEventListener('change', () => {
@@ -1597,6 +1614,8 @@ return view.extend({
 					_('Also controls boot startup.')),
 				field(_('Profile to activate'), activeProfileSelect,
 					_('Applied after Save & Apply.')),
+				field(_('Automatically pass all node and subscription endpoints'), autoPassNodeEndpoints,
+					_('Adds every enabled node server plus all subscription URL hosts to the nftables pass set. The active node and subscription hosts remain protected when this option is disabled.')),
 				field(_('Bypass source IPv4/CIDR'), bypassSourcesInput,
 					_('LAN sources listed here return before transparent proxy redirection and keep their normal policy routing. One IPv4 address or CIDR per line; empty disables the bypass.')),
 				field(_('Enable watchdog'), watchdogEnabled,

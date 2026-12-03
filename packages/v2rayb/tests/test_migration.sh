@@ -185,6 +185,8 @@ PRAGMA user_version=14;
 V2RAYB_DB="$legacy_v14" "$ROOT/files/usr/libexec/v2rayB/v2rayBctl" init-db
 [ "$($sqlite "$legacy_v14" 'PRAGMA user_version;')" = 13 ]
 [ "$($sqlite "$legacy_v14" 'SELECT COUNT(*) FROM schema_migrations WHERE version=14;')" = 0 ]
+[ "$($sqlite "$legacy_v14" 'SELECT value FROM settings WHERE key="auto_pass_node_endpoints";')" = 0 ]
+[ "$($sqlite "$legacy_v14" 'SELECT value FROM settings WHERE key="draft_auto_pass_node_endpoints";')" = 0 ]
 
 # A partially applied v4 -> v5 migration must be safe to retry.
 partial="$TEST_DIR/partial-db"
