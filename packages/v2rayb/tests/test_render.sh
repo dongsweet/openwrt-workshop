@@ -16,20 +16,31 @@ cat > "$TEST_DIR/bin/dig" <<'EOF'
 #!/bin/sh
 name=''
 type=''
+batch=''
+emit() {
+	if [ "$1" = subscriptions.example.com ]; then
+		if [ "$2" = A ]; then printf '%s\n' 192.0.2.44; else printf '%s\n' 2001:db8::44; fi
+	elif [ "$1" = spare.example.com ]; then
+		[ "$2" != A ] || printf '%s\n' 192.0.2.45
+	elif [ "$1" = subscription-node.example.com ]; then
+		[ "$2" != A ] || printf '%s\n' 192.0.2.46
+	fi
+}
 while [ "$#" -gt 0 ]; do
 	case "$1" in
+		-f) batch="$2"; shift 2 ;;
 		A|AAAA) type="$1"; shift ;;
 		@*) shift ;;
 		+*) shift ;;
 		*) name="$1"; shift ;;
 	esac
 done
-if [ "$name" = subscriptions.example.com ]; then
-	if [ "$type" = A ]; then printf '%s\n' 192.0.2.44; else printf '%s\n' 2001:db8::44; fi
-elif [ "$name" = spare.example.com ]; then
-	[ "$type" != A ] || printf '%s\n' 192.0.2.45
-elif [ "$name" = subscription-node.example.com ]; then
-	[ "$type" != A ] || printf '%s\n' 192.0.2.46
+if [ -n "$batch" ]; then
+	while read -r name type; do
+		emit "$name" "$type"
+	done < "$batch"
+else
+	emit "$name" "$type"
 fi
 EOF
 chmod +x "$TEST_DIR/bin/dig"

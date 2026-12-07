@@ -1868,16 +1868,13 @@ append_pass_host() {
 	[ -n "$pass_host" ] || return 0
 	case "$pass_host" in
 		*:*)
-			printf '%s\n' "$pass_host" >> "$pass6_file"
+			printf '%s\n' "$pass_host" >> "$pass_hosts_file"
 			;;
 		*[!0-9.]*)
-			dig +short +time=2 +tries=1 @127.0.0.1 "$pass_host" A 2>/dev/null |
-				awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print }' >> "$pass4_file" || :
-			dig +short +time=2 +tries=1 @127.0.0.1 "$pass_host" AAAA 2>/dev/null |
-				awk '/:/ { print }' >> "$pass6_file" || :
+			printf '%s\n' "$pass_host" >> "$pass_hosts_file"
 			;;
 		*)
-			printf '%s\n' "$pass_host" >> "$pass4_file"
+			printf '%s\n' "$pass_host" >> "$pass_hosts_file"
 			;;
 	esac
 }
@@ -2028,8 +2025,11 @@ cmd_render_nft() {
 	active_profile_read "$row"
 	pass4_file="$ACTIVE_DIR/pass4.tmp.$$"
 	pass6_file="$ACTIVE_DIR/pass6.tmp.$$"
+	pass_hosts_file="$ACTIVE_DIR/pass-hosts.tmp.$$"
+	pass_dig_file="$ACTIVE_DIR/pass-dig.tmp.$$"
 	: > "$pass4_file"
 	: > "$pass6_file"
+	: > "$pass_hosts_file"
 	append_pass_host "$server"
 	subscription_hosts | while IFS= read -r subscription_host; do
 		append_pass_host "$subscription_host"
@@ -2039,6 +2039,21 @@ cmd_render_nft() {
 			append_pass_host "$node_endpoint_host"
 		done
 	fi
+	sort -u "$pass_hosts_file" -o "$pass_hosts_file"
+	: > "$pass_dig_file"
+	while IFS= read -r pass_host; do
+		case "$pass_host" in
+			*:*) printf '%s\n' "$pass_host" >> "$pass6_file" ;;
+			*[!0-9.]*) printf '%s\n%s\n' "$pass_host A" "$pass_host AAAA" >> "$pass_dig_file" ;;
+			*) printf '%s\n' "$pass_host" >> "$pass4_file" ;;
+		esac
+	done < "$pass_hosts_file"
+	if [ -s "$pass_dig_file" ]; then
+		dig -f "$pass_dig_file" +short +time=2 +tries=1 2>/dev/null |
+			awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print > "'"$pass4_file"'" }
+				/^:/ { print > "'"$pass6_file"'" }' || :
+	fi
+	rm -f "$pass_hosts_file" "$pass_dig_file"
 	sort -u "$pass4_file" -o "$pass4_file"
 	sort -u "$pass6_file" -o "$pass6_file"
 	direct4_static_elements=""
