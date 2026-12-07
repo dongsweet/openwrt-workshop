@@ -160,7 +160,9 @@ def main():
     assert "callSetSetting('auto_pass_node_endpoints'" in view_source
     assert "auto_pass_node_endpoints" in rpc_source
     assert "node_endpoint_hosts()" in ctl_source
+    assert "node_endpoint_ip_hosts | while IFS= read -r pass_host" in ctl_source
     assert 'if [ "$(setting auto_pass_node_endpoints)" = 1 ]; then' in ctl_source
+    assert 'dig -f "$pass_dig_file"' not in ctl_source
     assert "printf 'bypass_sources4=%s\\n'" in ctl_source
     assert "printf 'draft_bypass_sources4=%s\\n'" in ctl_source
     assert 'ip saddr @bypass_source4 return' in ctl_source
@@ -221,7 +223,12 @@ def main():
     assert 'restart_proxy_service "$@"' in init_source
     assert "dnsmasq_restart_config()" in init_source
     assert "/etc/init.d/dnsmasq reload" not in init_source
-    assert "if [ \"$(cat \"$DNS_BACKUP/stale\"" in init_source
+    assert "set_bootstrap_dns || { rollback_start; return 1; }" in init_source
+    assert "set_bootstrap_dns || { recovery_rollback; return 1; }" in init_source
+    assert "elif ! set_bootstrap_dns || ! dnsmasq_restart_config; then" in init_source
+    assert "node_endpoint_domains=\"$(dns_policy_value node_endpoint_domains)\"" in init_source
+    assert "nftset=/%s/4#inet#v2rayB#pass" in init_source
+    assert "refusing to overwrite unmanaged $target" in init_source
     assert "refresh_takeover()" in init_source
     assert "restart_engine || { recovery_rollback; return 1; }" in init_source
     assert "proxy engine restarted; existing traffic and DNS takeover retained" in init_source

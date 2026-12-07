@@ -226,10 +226,13 @@ any remaining mainland destinations. Disabling the profile option leaves the
 static set empty and sends intercepted traffic through the proxy.
 
 The global **Automatically pass all node and subscription endpoints** option
-adds every enabled node server and every subscription URL host to the nftables
-`pass` set. This covers manual nodes, nodes imported by subscriptions, and
-inactive profiles without changing the selected proxy. The active node and
-subscription hosts remain in `pass` even when the option is disabled.
+registers every enabled node server and every subscription URL host with
+dnsmasq `nftset` rules for the nftables `pass` sets. Domain answers are added
+when dnsmasq actually resolves them; v2rayB does not resolve them during
+startup. Literal IP endpoints are populated directly. This covers manual nodes,
+nodes imported by subscriptions, and inactive profiles without changing the
+selected proxy. The active node and subscription hosts remain protected even
+when the option is disabled.
 
 The bundled table can be refreshed atomically from APNIC:
 

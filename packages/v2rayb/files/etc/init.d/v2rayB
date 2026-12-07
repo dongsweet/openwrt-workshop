@@ -187,11 +187,19 @@ write_bootstrap_dns_expected() {
 write_subscription_dns_expected() {
 	direct_dns="$(direct_dns_upstreams)"
 	subscription_domains="$(dns_policy_value subscription_domains)"
+	node_endpoint_domains="$(dns_policy_value node_endpoint_domains)"
 	[ -n "$direct_dns" ] || return 1
 	{
 		printf '%s\n' '# Managed by v2rayB; removed when proxy mode stops.'
 		printf '%s\n' "$subscription_domains" | tr ',' '\n' | while IFS= read -r domain; do
 			write_dns_domain_rules "$domain" "$direct_dns"
+		done
+		printf '%s\n' "$node_endpoint_domains" | tr ',' '\n' | while IFS= read -r domain; do
+			case "$domain" in
+				''|*[!A-Za-z0-9._-]*|.*|*.) continue ;;
+			esac
+			printf 'nftset=/%s/4#inet#v2rayB#pass\n' "$domain"
+			printf 'nftset=/%s/6#inet#v2rayB#pass6\n' "$domain"
 		done
 	} > "$SUBSCRIPTION_DNS_EXPECTED"
 }
@@ -224,8 +232,8 @@ set_bootstrap_dns() {
 		"$SUBSCRIPTION_DNS_FILE:$SUBSCRIPTION_DNS_EXPECTED"; do
 		target="${rule%%:*}"
 		expected="${rule#*:}"
-		if [ -e "$target" ] && ! cmp -s "$target" "$expected"; then
-			log "refusing to overwrite existing $target"
+		if [ -e "$target" ] && [ "$(sed -n '1p' "$target" 2>/dev/null)" != '# Managed by v2rayB; removed when proxy mode stops.' ]; then
+			log "refusing to overwrite unmanaged $target"
 			return 1
 		fi
 		cp "$expected" "$target.tmp.$$" || return 1
@@ -574,10 +582,8 @@ start_service() {
 	"$CTL" test-v2ray || { rollback_start; return 1; }
 	capture_dnsmasq_baseline || { rollback_start; return 1; }
 	load_dns_policy || { rollback_start; return 1; }
-	if [ "$(cat "$DNS_BACKUP/stale" 2>/dev/null || printf 0)" = 1 ]; then
-		set_bootstrap_dns || { rollback_start; return 1; }
-		dnsmasq_restart_config || { rollback_start; return 1; }
-	fi
+	set_bootstrap_dns || { rollback_start; return 1; }
+	dnsmasq_restart_config || { rollback_start; return 1; }
 	start_engine
 	port_ready 5353 || { rollback_start; return 1; }
 	probe_enabled="$(dns_policy_value probe_enabled)"
@@ -795,6 +801,11 @@ restart_proxy_service() {
 			release_lock
 			return 1
 		fi
+	elif ! set_bootstrap_dns || ! dnsmasq_restart_config; then
+		log "managed DNS refresh failed after engine restart; withdrawing traffic and DNS takeover"
+		suspend_service_locked || :
+		release_lock
+		return 1
 	fi
 	"$CTL" set-setting proxy_mode proxy >/dev/null 2>&1 || {
 		"$CTL" set-state degraded >/dev/null 2>&1 || true
@@ -828,10 +839,8 @@ recover_service() {
 	"$CTL" test-v2ray >/dev/null 2>&1 || { release_lock; return 1; }
 	load_dns_policy || { recovery_rollback; return 1; }
 	capture_dnsmasq_baseline || { recovery_rollback; return 1; }
-	if [ "$(cat "$DNS_BACKUP/stale" 2>/dev/null || printf 0)" = 1 ]; then
-		set_bootstrap_dns || { recovery_rollback; return 1; }
-		dnsmasq_restart_config || { recovery_rollback; return 1; }
-	fi
+	set_bootstrap_dns || { recovery_rollback; return 1; }
+	dnsmasq_restart_config || { recovery_rollback; return 1; }
 	"$CTL" set-state starting >/dev/null 2>&1 || { recovery_rollback; return 1; }
 	log "restarting the selected proxy engine from the current active configuration"
 	restart_engine || { recovery_rollback; return 1; }

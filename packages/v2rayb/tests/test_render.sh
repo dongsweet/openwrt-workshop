@@ -86,11 +86,14 @@ grep -q 'exec: "nftset inet,v2rayB,direct4,ipv4_addr,32' "$TEST_DIR/runtime/acti
 grep -q 'set direct_static4' "$TEST_DIR/runtime/active/nftables.nft"
 ! grep -q 'elements = { *}' "$TEST_DIR/runtime/active/nftables.nft"
 grep -q 'flags timeout; timeout 12h' "$TEST_DIR/runtime/active/nftables.nft"
-grep -q 'set pass { type ipv4_addr; flags interval; elements = { 192.0.2.44 }; }' "$TEST_DIR/runtime/active/nftables.nft"
+grep -q 'set pass { type ipv4_addr; flags interval; }' "$TEST_DIR/runtime/active/nftables.nft"
+! grep -q '192.0.2.44' "$TEST_DIR/runtime/active/nftables.nft"
 ! grep -q '192.0.2.45' "$TEST_DIR/runtime/active/nftables.nft"
 ! grep -q '192.0.2.46' "$TEST_DIR/runtime/active/nftables.nft"
 ! grep -q 'hk2.example.com' "$TEST_DIR/runtime/active/nftables.nft"
-grep -q 'set pass6 { type ipv6_addr; flags interval; elements = { 2001:db8::44 }; }' "$TEST_DIR/runtime/active/nftables.nft"
+grep -q 'set pass6 { type ipv6_addr; flags interval; }' "$TEST_DIR/runtime/active/nftables.nft"
+"$ctl" dns-settings | grep -q '^node_endpoint_domains=hk2.example.com$'
+"$ctl" dns-settings | grep -q '^subscription_domains=subscriptions.example.com$'
 ! grep -q 'chain output' "$TEST_DIR/runtime/active/nftables.nft"
 grep -q 'ip daddr @pass return' "$TEST_DIR/runtime/active/nftables.nft"
 grep -q 'tcp dport { 80, 443, 8080, 8443 } redirect to :12345' "$TEST_DIR/runtime/active/nftables.nft"
@@ -106,8 +109,14 @@ grep -q 'table inet v2rayB' "$TEST_DIR/runtime/active/nftables.nft"
 "$ctl" status | grep -q '^draft_auto_pass_node_endpoints=1$'
 "$ctl" apply-draft
 "$ctl" render-all
-grep -q 'set pass { type ipv4_addr; flags interval; elements = { 192.0.2.44, 192.0.2.45, 192.0.2.46 }; }' "$TEST_DIR/runtime/active/nftables.nft"
+grep -q 'set pass { type ipv4_addr; flags interval; }' "$TEST_DIR/runtime/active/nftables.nft"
 "$ctl" status | grep -q '^auto_pass_node_endpoints=1$'
+"$ctl" dns-settings | grep -q '^node_endpoint_domains=hk2.example.com,spare.example.com,subscription-node.example.com$'
+"$ctl" set-setting auto_pass_node_endpoints 0
+"$ctl" apply-draft
+"$ctl" dns-settings | grep -q '^node_endpoint_domains=hk2.example.com$'
+"$ctl" set-setting auto_pass_node_endpoints 1
+"$ctl" apply-draft
 "$ctl" set-setting auto_pass_node_endpoints 0
 "$ctl" apply-draft
 "$ctl" render-all
