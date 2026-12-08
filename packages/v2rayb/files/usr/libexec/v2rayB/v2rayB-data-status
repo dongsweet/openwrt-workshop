@@ -140,7 +140,6 @@ function data_status() {
 		},
 		apnic: {
 			enabled: apnicPrefilter,
-			configured_source_url: runtime.cn_apnic_source_url || '',
 			source: source,
 			file: apnicFile,
 			records: line_count(apnicText),

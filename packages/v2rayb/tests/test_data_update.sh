@@ -8,7 +8,7 @@ trap 'rm -rf "$TEST_DIR"' EXIT HUP INT TERM
 
 cat > "$TEST_DIR/bin/cn-update" <<'EOF'
 #!/bin/sh
-printf '%s|%s\n' "$*" "$V2RAYB_APNIC_DELEGATED_URL" >> "$V2RAYB_TEST_CN_CALLS"
+printf '%s\n' "$*" >> "$V2RAYB_TEST_CN_CALLS"
 printf '%s\n' 'records=2 changed=1'
 EOF
 cat > "$TEST_DIR/bin/apk" <<'EOF'
@@ -36,7 +36,6 @@ export V2RAYB_TEST_APK_CALLS="$TEST_DIR/apk-calls"
 
 ctl="$ROOT/files/usr/libexec/v2rayB/v2rayBctl"
 "$ctl" init-db
-"$V2RAYB_SQLITE3" "$V2RAYB_DB" "UPDATE settings SET value='https://example.test/delegated-apnic' WHERE key='cn_apnic_source_url';"
 
 run_job() {
 	component="$1"
@@ -51,7 +50,7 @@ run_job() {
 }
 
 run_job apnic
-grep -qx -- '--refresh|https://example.test/delegated-apnic' "$V2RAYB_TEST_CN_CALLS"
+grep -qx -- '--refresh' "$V2RAYB_TEST_CN_CALLS"
 
 run_job geoip
 grep -qx -- 'update' "$V2RAYB_TEST_APK_CALLS"

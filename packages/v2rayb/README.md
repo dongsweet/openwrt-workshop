@@ -235,11 +235,12 @@ nodes imported by subscriptions, and inactive profiles without changing the
 selected proxy. The active node and subscription hosts remain protected even
 when the option is disabled.
 
-The **Data** tab exposes the effective CN routing path, the APNIC source URL,
-the packaged APNIC table, and the GeoIP/GeoSite files used by both V2Ray and
-Xray. APNIC ranges can be searched without changing the active policy. The
-source URL is a normal global setting and follows save/draft/apply semantics;
-downloading APNIC data or upgrading engine geo packages remains an explicit
+The **Data** tab exposes the effective CN routing path, the packaged APNIC
+table, and the GeoIP/GeoSite files used by both V2Ray and Xray. APNIC ranges
+can be searched without changing the active policy. APNIC updates always use
+the official `delegated-apnic-latest` feed and convert CN IPv4 allocations
+directly to CIDRs; there is no configurable mirror or private VPS source.
+Downloading APNIC data or upgrading engine geo packages remains an explicit
 maintenance action.
 
 The bundled table can be refreshed atomically from APNIC:

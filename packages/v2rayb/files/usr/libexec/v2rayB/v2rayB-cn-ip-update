@@ -4,9 +4,10 @@ set -eu
 
 RULE_FILE="${V2RAYB_CN_IPV4_FILE:-/etc/v2rayB/rules/direct_ipv4.txt}"
 BUNDLED_RULE_FILE="${V2RAYB_CN_IPV4_BUNDLE:-/usr/share/v2rayB/direct_ipv4.apnic.txt}"
-SOURCE_URL="${V2RAYB_APNIC_DELEGATED_URL:-https://ftp.apnic.net/stats/apnic/delegated-apnic-latest}"
+SOURCE_URL='https://ftp.apnic.net/stats/apnic/delegated-apnic-latest'
 CTL="${V2RAYB_CTL:-/usr/libexec/v2rayB/v2rayBctl}"
 MIN_RECORDS="${V2RAYB_CN_IPV4_MIN_RECORDS:-1000}"
+CONVERTER="${V2RAYB_APNIC_CONVERTER:-/usr/libexec/v2rayB/v2rayB-apnic-convert}"
 
 case "${1:-}" in
 	'') refresh=0 ;;
@@ -63,52 +64,17 @@ curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors --connect-timeout 15 --m
 	echo "failed to download APNIC delegated data" >&2
 	exit 1
 }
-grep -q '^2|apnic|' "$tmp_source" 2>/dev/null || {
-	echo "downloaded APNIC data has an unexpected format" >&2
+[ -x "$CONVERTER" ] || {
+	echo "APNIC converter is not installed" >&2
 	exit 1
 }
+V2RAYB_CN_IPV4_MIN_RECORDS="$MIN_RECORDS" \
+	"$CONVERTER" "$tmp_source" > "$tmp_body" || exit 1
 
 {
-	printf '%s\n' '# Generated from APNIC delegated-apnic-latest; China mainland IPv4.'
+	printf '%s\n' '# Generated directly from APNIC delegated-apnic-latest; China mainland IPv4.'
 	printf '# Source: %s\n' "$SOURCE_URL"
 	printf '# Updated: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-	awk -F '|' '
-		function valid_ipv4(ip, octets, i) {
-			if (split(ip, octets, ".") != 4)
-				return 0
-			for (i = 1; i <= 4; i++)
-				if (octets[i] !~ /^[0-9]+$/ || octets[i] < 0 || octets[i] > 255)
-					return 0
-			return 1
-		}
-		function to_u32(ip, octets, i, value) {
-			split(ip, octets, ".")
-			value = 0
-			for (i = 1; i <= 4; i++)
-				value = value * 256 + octets[i]
-			return value
-		}
-		function from_u32(value) {
-			return sprintf("%d.%d.%d.%d",
-				int(value / 16777216),
-				int(value / 65536) % 256,
-				int(value / 256) % 256,
-				value % 256)
-		}
-		$2 == "CN" && $3 == "ipv4" {
-			if (!valid_ipv4($4) || $5 !~ /^[0-9]+$/ || $5 + 0 <= 0)
-				next
-			start = to_u32($4)
-			printf "%s-%s\n", $4, from_u32(start + $5 - 1)
-			count++
-		}
-		END {
-			if (error || count < '"$MIN_RECORDS"') {
-				print "invalid or unexpectedly small CN IPv4 result" > "/dev/stderr"
-				exit 1
-			}
-		}
-	' "$tmp_source" | sort -t / -k1,1V -k2,2n -u > "$tmp_body" || exit 1
 	cat "$tmp_body"
 } > "$tmp_rules" || exit 1
 

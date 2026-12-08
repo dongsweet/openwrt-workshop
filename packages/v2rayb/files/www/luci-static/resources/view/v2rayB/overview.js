@@ -199,8 +199,7 @@ const _zh = {
 	'CN IPv4 ranges': 'CN IPv4 范围',
 	'nftables prefilter': 'nftables 前置过滤',
 	'Engine fallback': '引擎兜底',
-	'APNIC source URL': 'APNIC 来源 URL',
-	'Used only by the explicit APNIC update action. Save or reset this URL with the page actions.': '仅由明确的 APNIC 更新操作使用。请通过页面底部操作保存或重置此 URL。',
+	'Updates are downloaded directly from the official APNIC delegated statistics.': '更新时直接从 APNIC 官方委托统计文件下载。',
 	'Active prefilter': '当前前置过滤',
 	'Current source': '当前来源',
 	'File': '文件',
@@ -1437,16 +1436,6 @@ return view.extend({
 		const autoPassNodeEndpoints = checkbox({}, configuredAutoPassNodeEndpoints);
 		pageView.autoPassNodeEndpointsDesired = configuredAutoPassNodeEndpoints;
 		pageView.autoPassNodeEndpointsDirty = false;
-		const configuredCnApnicSourceUrl = draftPending
-			? (status.draft_cn_apnic_source_url || status.cn_apnic_source_url || '')
-			: (status.cn_apnic_source_url || '');
-		const cnApnicSourceInput = E('input', {
-			class: 'cbi-input-text v2rayb-form-wide', type: 'url', maxlength: '2048',
-			value: configuredCnApnicSourceUrl,
-			placeholder: 'https://ftp.apnic.net/stats/apnic/delegated-apnic-latest'
-		});
-		pageView.cnApnicSourceDesired = configuredCnApnicSourceUrl;
-		pageView.cnApnicSourceDirty = false;
 		const configuredWatchdogEnabled = draftPending
 			? status.draft_watchdog_enabled !== '0'
 			: status.watchdog_enabled !== '0';
@@ -1535,7 +1524,7 @@ return view.extend({
 			return this.serviceEnabledDirty || this.watchdogEnabledDirty ||
 				this.watchdogAutoRecoverDirty || this.watchdogRestartEngineDirty ||
 				this.activeProfileDirty || this.directDnsDirty || this.bypassSourcesDirty ||
-				this.autoPassNodeEndpointsDirty || this.cnApnicSourceDirty || this.pendingOperations.length > 0;
+				this.autoPassNodeEndpointsDirty || this.pendingOperations.length > 0;
 		};
 		pageView.refreshActiveProfileSelect = function() {
 			const current = String(activeProfile || '');
@@ -1560,8 +1549,6 @@ return view.extend({
 			if (this.autoPassNodeEndpointsDirty)
 				chain = chain.then(() => callSetSetting('auto_pass_node_endpoints',
 					this.autoPassNodeEndpointsDesired ? '1' : '0'));
-			if (this.cnApnicSourceDirty)
-				chain = chain.then(() => callSetSetting('cn_apnic_source_url', this.cnApnicSourceDesired));
 			for (const operation of this.pendingOperations)
 				chain = chain.then(result => {
 					if (result && result.success === false)
@@ -1581,7 +1568,6 @@ return view.extend({
 					this.directDnsDirty = false;
 					this.bypassSourcesDirty = false;
 					this.autoPassNodeEndpointsDirty = false;
-					this.cnApnicSourceDirty = false;
 					this.pendingOperations = [];
 				}
 				return result;
@@ -1623,11 +1609,6 @@ return view.extend({
 		autoPassNodeEndpoints.addEventListener('change', () => {
 			pageView.autoPassNodeEndpointsDesired = autoPassNodeEndpoints.checked;
 			pageView.autoPassNodeEndpointsDirty = autoPassNodeEndpoints.checked !== configuredAutoPassNodeEndpoints;
-			updateLocalChangesNotice();
-		});
-		cnApnicSourceInput.addEventListener('input', () => {
-			pageView.cnApnicSourceDesired = cnApnicSourceInput.value.trim();
-			pageView.cnApnicSourceDirty = pageView.cnApnicSourceDesired !== configuredCnApnicSourceUrl;
 			updateLocalChangesNotice();
 		});
 		watchdogEnabled.addEventListener('change', () => {
@@ -2340,8 +2321,8 @@ return view.extend({
 				]),
 				E('div', { class: 'cbi-section' }, [
 					E('h3', {}, _('APNIC China IPv4')),
-					field(_('APNIC source URL'), cnApnicSourceInput,
-						_('Used only by the explicit APNIC update action. Save or reset this URL with the page actions.')),
+					E('p', { class: 'cbi-value-description' },
+						_('Updates are downloaded directly from the official APNIC delegated statistics.')),
 					table([ _('Property'), _('Value') ], [
 						[ _('Active prefilter'), dataEnabledLabel(apnic.enabled) ],
 						[ _('Current source'), apnic.source || '-' ],

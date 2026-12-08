@@ -117,11 +117,9 @@ def main():
             "SELECT value FROM settings WHERE key = 'draft_bypass_sources4'"
         ).fetchone()[0] == ""
         assert conn.execute(
-            "SELECT value FROM settings WHERE key = 'cn_apnic_source_url'"
-        ).fetchone()[0] == "https://ftp.apnic.net/stats/apnic/delegated-apnic-latest"
-        assert conn.execute(
-            "SELECT value FROM settings WHERE key = 'draft_cn_apnic_source_url'"
-        ).fetchone()[0] == "https://ftp.apnic.net/stats/apnic/delegated-apnic-latest"
+            "SELECT COUNT(*) FROM settings WHERE key IN "
+            "('cn_apnic_source_url', 'draft_cn_apnic_source_url')"
+        ).fetchone()[0] == 0
         assert conn.execute(
             "SELECT COUNT(*) FROM settings WHERE key IN "
             "('force_proxy_domains', 'draft_force_proxy_domains')"

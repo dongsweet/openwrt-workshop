@@ -187,8 +187,7 @@ V2RAYB_DB="$legacy_v14" "$ROOT/files/usr/libexec/v2rayB/v2rayBctl" init-db
 [ "$($sqlite "$legacy_v14" 'SELECT COUNT(*) FROM schema_migrations WHERE version=14;')" = 0 ]
 [ "$($sqlite "$legacy_v14" 'SELECT value FROM settings WHERE key="auto_pass_node_endpoints";')" = 0 ]
 [ "$($sqlite "$legacy_v14" 'SELECT value FROM settings WHERE key="draft_auto_pass_node_endpoints";')" = 0 ]
-[ "$($sqlite "$legacy_v14" 'SELECT value FROM settings WHERE key="cn_apnic_source_url";')" = "https://ftp.apnic.net/stats/apnic/delegated-apnic-latest" ]
-[ "$($sqlite "$legacy_v14" 'SELECT value FROM settings WHERE key="draft_cn_apnic_source_url";')" = "https://ftp.apnic.net/stats/apnic/delegated-apnic-latest" ]
+[ "$($sqlite "$legacy_v14" 'SELECT COUNT(*) FROM settings WHERE key IN ("cn_apnic_source_url","draft_cn_apnic_source_url");')" = 0 ]
 
 # A partially applied v4 -> v5 migration must be safe to retry.
 partial="$TEST_DIR/partial-db"

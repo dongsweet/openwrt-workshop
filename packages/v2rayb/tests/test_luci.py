@@ -294,16 +294,17 @@ def main():
     assert "method: 'data_status'" in view_source
     assert "method: 'data_update_start'" in view_source
     assert "method: 'data_cn_entries'" in view_source
-    assert "cnApnicSourceDirty" in view_source
-    assert "callSetSetting('cn_apnic_source_url'" in view_source
-    assert "cn_apnic_source_url" in rpc_source
+    assert "cnApnicSourceDirty" not in view_source
+    assert "cn_apnic_source_url" not in view_source
+    assert "cn_apnic_source_url" not in rpc_source
+    assert "official APNIC delegated statistics" in view_source
     assert "{ id: 'data', title: _('Data'), nodes: dataPane }" in view_source
     assert "V2Ray / Xray shared geo data" in view_source
     assert "Effective CN routing" in view_source
     assert "node_endpoint_domains" in ctl_source
     assert "ndata-cn-list" not in view_source
     assert "method: 'data_cn_entries'" in view_source
-    assert "cn_apnic_source_url" in ctl_source
+    assert "cn_apnic_source_url" not in ctl_source
     assert "data-cn-list" in ctl_source
     assert "profile.mosdns_domains, profile.proxy_router_traffic,\n\t\t\t\tprofile.transparent_proxy_port" in view_source
     assert "profile.mosdns_domains, profile.mosdns_match_rules,\n" not in view_source
