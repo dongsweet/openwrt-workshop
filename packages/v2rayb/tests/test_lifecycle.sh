@@ -95,6 +95,7 @@ setup_case() {
 	TEST_MOSDNS_DOMAINS='xn--ngstr-lra8j.com'
 	TEST_BOOTSTRAP_DOMAIN='bootstrap.example.com'
 	TEST_SUBSCRIPTION_DOMAINS='sub.example.com,alternate.example.net'
+	TEST_NODE_ENDPOINT_DOMAINS='node.example.org'
 	TEST_FORCE_PROXY_DOMAINS=''
 	TEST_TRANSPARENT_PROXY_PORT='12345'
 	TEST_PROBE_ENABLED='1'
@@ -106,7 +107,7 @@ setup_case() {
 	DNS_RESTART_FAIL=0
 	export RUNTIME PID_DIR FAIL_NFT DNSMASQ_DIR UCI_CALL_LOG UCI_COMMIT_FAIL MOSDNS_FORWARD_FILE MOSDNS_FORWARD_EXPECTED \
 		BOOTSTRAP_DNS_FILE BOOTSTRAP_DNS_EXPECTED SUBSCRIPTION_DNS_FILE SUBSCRIPTION_DNS_EXPECTED FORCE_PROXY_DNS_FILE FORCE_PROXY_DNS_EXPECTED LEGACY_FORCE_PROXY_FILE \
-		MOCK_SERVER MOCK_NORESOLV MOCK_UCI_GET_SPACE TEST_DNSMASQ_DEFAULT TEST_MOSDNS_ENABLED TEST_MOSDNS_DOMAINS TEST_BOOTSTRAP_DOMAIN TEST_SUBSCRIPTION_DOMAINS TEST_FORCE_PROXY_DOMAINS TEST_TRANSPARENT_PROXY_PORT TEST_PROBE_ENABLED TEST_PROBE_PORT TEST_DIRECT_DNS_UPSTREAMS TEST_ENGINE
+		MOCK_SERVER MOCK_NORESOLV MOCK_UCI_GET_SPACE TEST_DNSMASQ_DEFAULT TEST_MOSDNS_ENABLED TEST_MOSDNS_DOMAINS TEST_BOOTSTRAP_DOMAIN TEST_SUBSCRIPTION_DOMAINS TEST_NODE_ENDPOINT_DOMAINS TEST_FORCE_PROXY_DOMAINS TEST_TRANSPARENT_PROXY_PORT TEST_PROBE_ENABLED TEST_PROBE_PORT TEST_DIRECT_DNS_UPSTREAMS TEST_ENGINE
 	mkdir -p "$DNS_BACKUP" "$DNSMASQ_DIR" "$PID_DIR"
 	: > "$DNS_BACKUP/server"
 	: > "$DNS_BACKUP/noresolv"
@@ -157,6 +158,7 @@ case "$1" in
 			"transparent_proxy_port=$TEST_TRANSPARENT_PROXY_PORT" \
 			"probe_enabled=$TEST_PROBE_ENABLED" "probe_port=$TEST_PROBE_PORT" \
 			"subscription_domains=$TEST_SUBSCRIPTION_DOMAINS" \
+			"node_endpoint_domains=$TEST_NODE_ENDPOINT_DOMAINS" \
 			"force_proxy_domains=$TEST_FORCE_PROXY_DOMAINS"
 		;;
 	*) exit 2 ;;
@@ -215,7 +217,10 @@ printf '%s\n' '# Managed by v2rayB; removed when proxy mode stops.' \
 	'nftset=/sub.example.com/6#inet#v2rayB#pass6' \
 	'server=/alternate.example.net/223.5.5.5#53' \
 	'nftset=/alternate.example.net/4#inet#v2rayB#pass' \
-	'nftset=/alternate.example.net/6#inet#v2rayB#pass6' > "$SUBSCRIPTION_DNS_EXPECTED"
+	'nftset=/alternate.example.net/6#inet#v2rayB#pass6' \
+	'server=/node.example.org/223.5.5.5#53' \
+	'nftset=/node.example.org/4#inet#v2rayB#pass' \
+	'nftset=/node.example.org/6#inet#v2rayB#pass6' > "$SUBSCRIPTION_DNS_EXPECTED"
 cp "$SUBSCRIPTION_DNS_EXPECTED" "$SUBSCRIPTION_DNS_FILE"
 printf '%s\n' '# Managed by v2rayB; removed when proxy mode stops.' \
 	'server=/services.googleapis.cn/#' \
@@ -286,6 +291,11 @@ grep -q 'server=/sub.example.com/223.5.5.5#53' "$SUBSCRIPTION_DNS_EXPECTED"
 grep -q 'server=/sub.example.com/119.29.29.29#53' "$SUBSCRIPTION_DNS_EXPECTED"
 [ "$(grep -c '^server=/sub.example.com/' "$SUBSCRIPTION_DNS_EXPECTED")" = 2 ]
 [ "$(grep -c '^nftset=/sub.example.com/4' "$SUBSCRIPTION_DNS_EXPECTED")" = 1 ]
+grep -q 'server=/node.example.org/223.5.5.5#53' "$SUBSCRIPTION_DNS_EXPECTED"
+grep -q 'server=/node.example.org/119.29.29.29#53' "$SUBSCRIPTION_DNS_EXPECTED"
+[ "$(grep -c '^server=/node.example.org/' "$SUBSCRIPTION_DNS_EXPECTED")" = 2 ]
+grep -q 'nftset=/node.example.org/4#inet#v2rayB#pass' "$SUBSCRIPTION_DNS_EXPECTED"
+grep -q 'nftset=/node.example.org/6#inet#v2rayB#pass6' "$SUBSCRIPTION_DNS_EXPECTED"
 
 setup_case dns-commit-failure
 printf '%s\n' '223.5.5.5' > "$DNS_BACKUP/server"
@@ -322,6 +332,8 @@ grep -q 'nftset=/alternate.example.net/4#inet#v2rayB#pass' "$SUBSCRIPTION_DNS_FI
 grep -q 'nftset=/alternate.example.net/6#inet#v2rayB#pass6' "$SUBSCRIPTION_DNS_FILE"
 grep -q 'nftset=/bootstrap.example.com/4#inet#v2rayB#pass' "$BOOTSTRAP_DNS_FILE"
 grep -q 'nftset=/bootstrap.example.com/6#inet#v2rayB#pass6' "$BOOTSTRAP_DNS_FILE"
+grep -q 'server=/node.example.org/223.5.5.5#53' "$SUBSCRIPTION_DNS_FILE"
+grep -q 'nftset=/node.example.org/4#inet#v2rayB#pass' "$SUBSCRIPTION_DNS_FILE"
 [ "$MOCK_SERVER" = '/example.cn/223.5.5.5
 127.0.0.1#5353' ]
 [ "$MOCK_NORESOLV" = 1 ]

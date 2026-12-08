@@ -198,6 +198,13 @@ write_subscription_dns_expected() {
 			case "$domain" in
 				''|*[!A-Za-z0-9._-]*|.*|*.) continue ;;
 			esac
+			# Node endpoints must resolve independently of the tunnel.
+			printf '%s\n' "$direct_dns" | tr ',' '\n' | while IFS= read -r upstream; do
+				upstream="$(printf '%s' "$upstream" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+				[ -n "$upstream" ] || continue
+				server="$(printf '%s\n' "$upstream" | sed 's/:\([0-9][0-9]*\)$/#\1/')"
+				printf 'server=/%s/%s\n' "$domain" "$server"
+			done
 			printf 'nftset=/%s/4#inet#v2rayB#pass\n' "$domain"
 			printf 'nftset=/%s/6#inet#v2rayB#pass6\n' "$domain"
 		done

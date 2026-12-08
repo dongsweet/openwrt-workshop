@@ -227,8 +227,9 @@ static set empty and sends intercepted traffic through the proxy.
 
 The global **Automatically pass all node and subscription endpoints** option
 registers every enabled node server and every subscription URL host with
-dnsmasq `nftset` rules for the nftables `pass` sets. Domain answers are added
-when dnsmasq actually resolves them; v2rayB does not resolve them during
+dnsmasq `server` and `nftset` rules. Endpoint domains resolve through the
+configured Direct DNS upstreams rather than the tunnel DNS. Domain answers are
+added when dnsmasq actually resolves them; v2rayB does not resolve them during
 startup. Literal IP endpoints are populated directly. This covers manual nodes,
 nodes imported by subscriptions, and inactive profiles without changing the
 selected proxy. The active node and subscription hosts remain protected even
