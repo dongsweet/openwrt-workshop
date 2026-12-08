@@ -1482,10 +1482,10 @@ cmd_apply_draft_start() {
 }
 
 data_job_write() {
-	job_dir="$1"
-	key="$2"
-	value="$3"
-	printf '%s\n' "$value" > "$job_dir/$key"
+	_data_job_target="$1"
+	_data_job_key="$2"
+	_data_job_value="$3"
+	printf '%s\n' "$_data_job_value" > "$_data_job_target/$_data_job_key"
 }
 
 cmd_data_status() {
@@ -1588,7 +1588,7 @@ cmd_data_update_start() {
 		printf 'job_dir=%s\n' "$(shell_quote "$job_dir")"
 		printf 'component=%s\n' "$(shell_quote "$component")"
 		cat <<EOF
-"$(shell_quote "$0")" data-update-run "\$job_dir" "\$component" || worker_rc=\$?
+$(shell_quote "$0") data-update-run "\$job_dir" "\$component" || worker_rc=\$?
 active_job_id="\$(sed -n '1p' "$DATA_ACTIVE_JOB/job_id" 2>/dev/null || true)"
 [ "\$active_job_id" = "$job_id" ] && rm -rf "$DATA_ACTIVE_JOB"
 rm -f "$worker"

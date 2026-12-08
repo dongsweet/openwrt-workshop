@@ -18,9 +18,26 @@ EOF
 cat > "$TEST_DIR/bin/data-status" <<'EOF'
 #!/bin/sh
 [ "$1" = cn-list ] || exit 1
-printf '{"query":"%s","limit":%s,"total":1,"entries":["1.0.1.0-1.0.1.255"]}\n' "$2" "$3"
+printf '{"query":"%s","limit":%s,"total":1,"entries":["1.0.1.0/24"]}\n' "$2" "$3"
 EOF
-chmod +x "$TEST_DIR/bin/cn-update" "$TEST_DIR/bin/apk" "$TEST_DIR/bin/data-status"
+mkdir -p "$TEST_DIR/bin-sync"
+cat > "$TEST_DIR/bin-sync/start-stop-daemon" <<'EOF'
+#!/bin/sh
+worker=''
+pidfile=''
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		-x) worker="$2"; shift 2 ;;
+		-p) pidfile="$2"; shift 2 ;;
+		*) shift ;;
+	esac
+done
+[ -n "$worker" ] && [ -n "$pidfile" ] || exit 1
+printf '%s\n' "$$" > "$pidfile"
+"$worker"
+EOF
+chmod +x "$TEST_DIR/bin/cn-update" "$TEST_DIR/bin/apk" "$TEST_DIR/bin/data-status" \
+	"$TEST_DIR/bin-sync/start-stop-daemon"
 
 export V2RAYB_DB="$TEST_DIR/db"
 export V2RAYB_SCHEMA="$ROOT/files/etc/v2rayB/schema.sql"
@@ -49,6 +66,16 @@ run_job() {
 	[ "$(cat "$job_dir/stage")" = complete ]
 }
 
+# Exercise the asynchronous worker boundary, including generated quoting and
+# the job-directory handoff into data_job_write.
+PATH="$TEST_DIR/bin-sync:$PATH" "$ctl" data-update-start apnic > "$TEST_DIR/start.json"
+job_id="$(sed -n 's/.*"job_id":"\([^"]*\)".*/\1/p' "$TEST_DIR/start.json")"
+[ -n "$job_id" ]
+[ "$(cat "$TEST_DIR/state/data-jobs/$job_id/status")" = done ]
+[ "$(cat "$TEST_DIR/state/data-jobs/$job_id/stage")" = complete ]
+[ "$(cat "$TEST_DIR/state/data-jobs/$job_id/rc")" = 0 ]
+[ ! -e "$TEST_DIR/state/data-update-active" ]
+
 run_job apnic
 grep -qx -- '--refresh' "$V2RAYB_TEST_CN_CALLS"
 
@@ -56,7 +83,7 @@ run_job geoip
 grep -qx -- 'update' "$V2RAYB_TEST_APK_CALLS"
 grep -qx -- 'add --upgrade v2ray-geoip v2ray-geosite' "$V2RAYB_TEST_APK_CALLS"
 
-"$ctl" data-cn-list 1.0 25 | grep -q '"entries":\["1.0.1.0-1.0.1.255"\]'
+"$ctl" data-cn-list 1.0 25 | grep -q '"entries":\["1.0.1.0/24"\]'
 if "$ctl" data-cn-list 1.0 501 >/dev/null 2>&1; then
 	echo "invalid CN entry limit unexpectedly accepted" >&2
 	exit 1
