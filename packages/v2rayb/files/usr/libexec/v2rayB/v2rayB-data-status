@@ -7,10 +7,15 @@ import { popen } from 'fs';
 const fs = require('fs');
 
 const dataRoot = getenv('V2RAYB_DATA_JOB_ROOT') || '/tmp/v2rayB/data-jobs';
+const ctlPath = getenv('V2RAYB_CTL') || '/usr/libexec/v2rayB/v2rayBctl';
 const apnicFile = getenv('V2RAYB_CN_IPV4_FILE') || '/etc/v2rayB/rules/direct_ipv4.txt';
 const apnicBundle = getenv('V2RAYB_CN_IPV4_BUNDLE') || '/usr/share/v2rayB/direct_ipv4.apnic.txt';
 const geoipFile = getenv('V2RAYB_GEOIP_FILE') || '/usr/share/v2ray/geoip.dat';
+const geositeFile = getenv('V2RAYB_GEOSITE_FILE') || '/usr/share/v2ray/geosite.dat';
+const xrayGeoipFile = getenv('V2RAYB_XRAY_GEOIP_FILE') || '/usr/share/xray/geoip.dat';
+const xrayGeositeFile = getenv('V2RAYB_XRAY_GEOSITE_FILE') || '/usr/share/xray/geosite.dat';
 const geoipPackage = getenv('V2RAYB_GEOIP_PACKAGE') || 'v2ray-geoip';
+const geositePackage = getenv('V2RAYB_GEOSITE_PACKAGE') || 'v2ray-geosite';
 
 function read_file(path) {
 	try {
@@ -50,6 +55,44 @@ function command_output(command) {
 	return replace(output, /^\s+|\s+$/g, '');
 }
 
+function key_values(text) {
+	let values = {};
+	let lines = split(text || '', '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let sep = index(lines[i], '=');
+		if (sep > 0)
+			values[substr(lines[i], 0, sep)] = substr(lines[i], sep + 1);
+	}
+	return values;
+}
+
+function package_version(name) {
+	let line = command_output('apk list -I ' + name);
+	let fields = split(line, ' ');
+	return length(fields) > 0 ? fields[0] : '';
+}
+
+function same_file(leftPath, rightPath) {
+	let left = file_info(leftPath);
+	let right = file_info(rightPath);
+	return left && right &&
+		left.dev.major == right.dev.major && left.dev.minor == right.dev.minor &&
+		left.inode == right.inode;
+}
+
+function asset_status(path, packageName, companionPath) {
+	let info = file_info(path);
+	return {
+		path: path,
+		present: info != null,
+		size: info?.size || 0,
+		updated_at: info?.mtime || 0,
+		package: packageName,
+		package_version: package_version(packageName),
+		shared_with_xray: same_file(path, companionPath)
+	};
+}
+
 function read_job(job_id) {
 	if (!match(job_id, /^[0-9]+-[0-9]+$/))
 		return null;
@@ -70,41 +113,76 @@ function read_job(job_id) {
 }
 
 function data_status() {
-	let apnic = file_info(apnicFile);
-	let apnic_text = read_file(apnicFile);
+	let runtime = key_values(command_output(ctlPath + ' status'));
+	let apnicInfo = file_info(apnicFile);
+	let apnicText = read_file(apnicFile);
 	let source = '';
-	let lines = split(apnic_text, '\n');
+	let lines = split(apnicText, '\n');
 	for (let i = 0; i < length(lines); i++) {
 		if (substr(lines[i], 0, 10) == '# Source: ')
 			source = substr(lines[i], 10);
 	}
-	let package_line = command_output('apk list -I ' + geoipPackage);
-	let package_version = '';
-	if (package_line != '') {
-		let fields = split(package_line, ' ');
-		if (length(fields) > 0)
-			package_version = fields[0];
-	}
+	let bypassChina = runtime.profile_bypass_china == '1';
+	let apnicPrefilter = bypassChina && runtime.profile_apnic_enabled == '1';
+	let geoip = asset_status(geoipFile, geoipPackage, xrayGeoipFile);
+	let geosite = asset_status(geositeFile, geositePackage, xrayGeositeFile);
+	geoip.engines = [ 'V2Ray', 'Xray' ];
+	geosite.engines = [ 'V2Ray', 'Xray' ];
 	return {
-		apnic: {
-			file: apnicFile,
-			records: line_count(apnic_text),
-			bundled_records: line_count(read_file(apnicBundle)),
-			updated_at: apnic ? apnic.mtime : 0,
-			source: source
+		cn_routing: {
+			bypass_china: bypassChina,
+			apnic_prefilter: apnicPrefilter,
+			engine_geoip_fallback: bypassChina,
+			domain_strategy: runtime.profile_domain_strategy || 'IPIfNonMatch',
+			active_engine: runtime.active_engine || '',
+			nft_static_set: 'direct_static4',
+			engine_rule: 'geoip:cn'
 		},
-		geoip: {
-			package: package_version,
-			file: geoipFile,
-			size: file_info(geoipFile)?.size || 0,
-			updated_at: file_info(geoipFile)?.mtime || 0
-		}
+		apnic: {
+			enabled: apnicPrefilter,
+			configured_source_url: runtime.cn_apnic_source_url || '',
+			source: source,
+			file: apnicFile,
+			records: line_count(apnicText),
+			bundled_records: line_count(read_file(apnicBundle)),
+			size: apnicInfo?.size || 0,
+			updated_at: apnicInfo?.mtime || 0
+		},
+		geoip: geoip,
+		geosite: geosite
 	};
+}
+
+function cn_entries(query, limit) {
+	let entries = [];
+	let total = 0;
+	let lines = split(read_file(apnicFile), '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let line = replace(lines[i], /^\s+|\s+$/g, '');
+		if (line == '' || substr(line, 0, 1) == '#')
+			continue;
+		if (query != '' && index(line, query) < 0)
+			continue;
+		total++;
+		if (length(entries) < limit)
+			push(entries, line);
+	}
+	return { query: query, limit: limit, total: total, entries: entries };
 }
 
 let command = ARGV[0] || 'status';
 if (command == 'status') {
 	print(sprintf('%J\n', data_status()));
+	exit(0);
+}
+if (command == 'cn-list') {
+	let query = ARGV[1] || '';
+	let limit = +(ARGV[2] || 100);
+	if (!match(query, /^[0-9A-Za-z:.%/-]*$/) || limit < 1 || limit > 500) {
+		print(sprintf('%J\n', { success: false, error: 'Invalid CN list query' }));
+		exit(2);
+	}
+	print(sprintf('%J\n', cn_entries(query, limit)));
 	exit(0);
 }
 if (command == 'job-status') {

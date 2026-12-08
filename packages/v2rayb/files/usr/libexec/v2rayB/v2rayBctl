@@ -410,6 +410,7 @@ draft_pending() {
 	[ "$(setting direct_dns_upstreams)" != "$(setting draft_direct_dns_upstreams)" ] && return 0
 	[ "$(setting bypass_sources4)" != "$(setting draft_bypass_sources4)" ] && return 0
 	[ "$(setting auto_pass_node_endpoints)" != "$(setting draft_auto_pass_node_endpoints)" ] && return 0
+	[ "$(setting cn_apnic_source_url)" != "$(setting draft_cn_apnic_source_url)" ] && return 0
 	[ "$(setting watchdog_enabled)" != "$(setting draft_watchdog_enabled)" ] && return 0
 	[ "$(setting watchdog_auto_recover)" != "$(setting draft_watchdog_auto_recover)" ] && return 0
 	[ "$(setting watchdog_restart_engine)" != "$(setting draft_watchdog_restart_engine)" ] && return 0
@@ -428,12 +429,13 @@ begin_draft() {
 		INSERT INTO draft_nodes(id,source_id,name,protocol,server,port,data_json,enabled,last_latency_ms,last_checked_at,last_error,created_at,updated_at) SELECT id,source_id,name,protocol,server,port,data_json,enabled,last_latency_ms,last_checked_at,last_error,created_at,updated_at FROM nodes;
 		INSERT INTO draft_profiles(id,name,engine,policy_id,engine_options_json,enabled,created_at,updated_at) SELECT id,name,engine,policy_id,engine_options_json,enabled,created_at,updated_at FROM profiles;
 		INSERT INTO draft_profile_nodes(profile_id,node_id,role,priority) SELECT profile_id,node_id,role,priority FROM profile_nodes;
-		DELETE FROM settings WHERE key IN ('draft_active_profile','draft_service_enabled','draft_direct_dns_upstreams','draft_bypass_sources4','draft_auto_pass_node_endpoints','draft_watchdog_enabled','draft_watchdog_auto_recover','draft_watchdog_restart_engine');
+		DELETE FROM settings WHERE key IN ('draft_active_profile','draft_service_enabled','draft_direct_dns_upstreams','draft_bypass_sources4','draft_auto_pass_node_endpoints','draft_cn_apnic_source_url','draft_watchdog_enabled','draft_watchdog_auto_recover','draft_watchdog_restart_engine');
 		INSERT INTO settings(key,value,updated_at) SELECT 'draft_active_profile',value,CURRENT_TIMESTAMP FROM settings WHERE key='active_profile';
 		INSERT INTO settings(key,value,updated_at) SELECT 'draft_service_enabled',value,CURRENT_TIMESTAMP FROM settings WHERE key='service_enabled';
 		INSERT INTO settings(key,value,updated_at) SELECT 'draft_direct_dns_upstreams',value,CURRENT_TIMESTAMP FROM settings WHERE key='direct_dns_upstreams';
 		INSERT INTO settings(key,value,updated_at) SELECT 'draft_bypass_sources4',value,CURRENT_TIMESTAMP FROM settings WHERE key='bypass_sources4';
 		INSERT INTO settings(key,value,updated_at) SELECT 'draft_auto_pass_node_endpoints',value,CURRENT_TIMESTAMP FROM settings WHERE key='auto_pass_node_endpoints';
+		INSERT INTO settings(key,value,updated_at) SELECT 'draft_cn_apnic_source_url',value,CURRENT_TIMESTAMP FROM settings WHERE key='cn_apnic_source_url';
 		INSERT INTO settings(key,value,updated_at) SELECT 'draft_watchdog_enabled',value,CURRENT_TIMESTAMP FROM settings WHERE key='watchdog_enabled';
 		INSERT INTO settings(key,value,updated_at) SELECT 'draft_watchdog_auto_recover',value,CURRENT_TIMESTAMP FROM settings WHERE key='watchdog_auto_recover';
 		INSERT INTO settings(key,value,updated_at) SELECT 'draft_watchdog_restart_engine',value,CURRENT_TIMESTAMP FROM settings WHERE key='watchdog_restart_engine';
@@ -482,6 +484,7 @@ discard_drafts() {
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='direct_dns_upstreams'),'223.5.5.5:53'),updated_at=CURRENT_TIMESTAMP WHERE key='draft_direct_dns_upstreams';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='bypass_sources4'),''),updated_at=CURRENT_TIMESTAMP WHERE key='draft_bypass_sources4';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='auto_pass_node_endpoints'),'0'),updated_at=CURRENT_TIMESTAMP WHERE key='draft_auto_pass_node_endpoints';
+		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='cn_apnic_source_url'),'https://ftp.apnic.net/stats/apnic/delegated-apnic-latest'),updated_at=CURRENT_TIMESTAMP WHERE key='draft_cn_apnic_source_url';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='watchdog_enabled'),'1'),updated_at=CURRENT_TIMESTAMP WHERE key='draft_watchdog_enabled';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='watchdog_auto_recover'),'1'),updated_at=CURRENT_TIMESTAMP WHERE key='draft_watchdog_auto_recover';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='watchdog_restart_engine'),'1'),updated_at=CURRENT_TIMESTAMP WHERE key='draft_watchdog_restart_engine';
@@ -627,9 +630,9 @@ ensure_db() {
 		version=13
 	fi
 	[ "$version" = 13 ] || die "unsupported database schema version: $version"
-	missing_settings="$(db_sql "SELECT COUNT(*) FROM (SELECT 'service_enabled' AS key UNION ALL SELECT 'draft_service_enabled' UNION ALL SELECT 'watchdog_enabled' UNION ALL SELECT 'draft_watchdog_enabled' UNION ALL SELECT 'watchdog_auto_recover' UNION ALL SELECT 'draft_watchdog_auto_recover' UNION ALL SELECT 'watchdog_restart_engine' UNION ALL SELECT 'draft_watchdog_restart_engine' UNION ALL SELECT 'applied_config_version' UNION ALL SELECT 'draft_config_version' UNION ALL SELECT 'draft_pending' UNION ALL SELECT 'draft_active_profile' UNION ALL SELECT 'direct_dns_upstreams' UNION ALL SELECT 'draft_direct_dns_upstreams' UNION ALL SELECT 'bypass_sources4' UNION ALL SELECT 'draft_bypass_sources4' UNION ALL SELECT 'auto_pass_node_endpoints' UNION ALL SELECT 'draft_auto_pass_node_endpoints') required WHERE NOT EXISTS (SELECT 1 FROM settings s WHERE s.key=required.key);" | tr -d '[:space:]')"
+	missing_settings="$(db_sql "SELECT COUNT(*) FROM (SELECT 'service_enabled' AS key UNION ALL SELECT 'draft_service_enabled' UNION ALL SELECT 'watchdog_enabled' UNION ALL SELECT 'draft_watchdog_enabled' UNION ALL SELECT 'watchdog_auto_recover' UNION ALL SELECT 'draft_watchdog_auto_recover' UNION ALL SELECT 'watchdog_restart_engine' UNION ALL SELECT 'draft_watchdog_restart_engine' UNION ALL SELECT 'applied_config_version' UNION ALL SELECT 'draft_config_version' UNION ALL SELECT 'draft_pending' UNION ALL SELECT 'draft_active_profile' UNION ALL SELECT 'direct_dns_upstreams' UNION ALL SELECT 'draft_direct_dns_upstreams' UNION ALL SELECT 'bypass_sources4' UNION ALL SELECT 'draft_bypass_sources4' UNION ALL SELECT 'auto_pass_node_endpoints' UNION ALL SELECT 'draft_auto_pass_node_endpoints' UNION ALL SELECT 'cn_apnic_source_url' UNION ALL SELECT 'draft_cn_apnic_source_url') required WHERE NOT EXISTS (SELECT 1 FROM settings s WHERE s.key=required.key);" | tr -d '[:space:]')"
 	if [ "$missing_settings" -gt 0 ] 2>/dev/null; then
-		db_sql "INSERT OR IGNORE INTO settings(key, value) VALUES ('service_enabled', '0'), ('draft_service_enabled', '0'), ('watchdog_enabled', '1'), ('draft_watchdog_enabled', '1'), ('watchdog_auto_recover', '1'), ('draft_watchdog_auto_recover', '1'), ('watchdog_restart_engine', '1'), ('draft_watchdog_restart_engine', '1'), ('applied_config_version', '1'), ('draft_config_version', '1'), ('draft_pending', '0'), ('draft_active_profile', ''), ('direct_dns_upstreams', '223.5.5.5:53'), ('draft_direct_dns_upstreams', '223.5.5.5:53'), ('bypass_sources4', ''), ('draft_bypass_sources4', ''), ('auto_pass_node_endpoints', '0'), ('draft_auto_pass_node_endpoints', '0');"
+		db_sql "INSERT OR IGNORE INTO settings(key, value) VALUES ('service_enabled', '0'), ('draft_service_enabled', '0'), ('watchdog_enabled', '1'), ('draft_watchdog_enabled', '1'), ('watchdog_auto_recover', '1'), ('draft_watchdog_auto_recover', '1'), ('watchdog_restart_engine', '1'), ('draft_watchdog_restart_engine', '1'), ('applied_config_version', '1'), ('draft_config_version', '1'), ('draft_pending', '0'), ('draft_active_profile', ''), ('direct_dns_upstreams', '223.5.5.5:53'), ('draft_direct_dns_upstreams', '223.5.5.5:53'), ('bypass_sources4', ''), ('draft_bypass_sources4', ''), ('auto_pass_node_endpoints', '0'), ('draft_auto_pass_node_endpoints', '0'), ('cn_apnic_source_url', 'https://ftp.apnic.net/stats/apnic/delegated-apnic-latest'), ('draft_cn_apnic_source_url', 'https://ftp.apnic.net/stats/apnic/delegated-apnic-latest');"
 	fi
 	legacy_settings="$(db_sql "SELECT COUNT(*) FROM settings WHERE key IN ('direct_dns','transparent_proxy_ports','draft_direct_dns','draft_transparent_proxy_ports');" | tr -d '[:space:]')"
 	if [ "$legacy_settings" -gt 0 ] 2>/dev/null; then
@@ -696,12 +699,19 @@ cmd_set_setting() {
 			value="$(normalize_bypass_sources "$value")"
 			validate_bypass_sources "$value" || die "invalid bypass source IPv4/CIDR list"
 			;;
+		cn_apnic_source_url)
+			[ "${#value}" -le 2048 ] || die "APNIC source URL is too long"
+			case "$value" in
+				http://*|https://*) ;;
+				*) die "APNIC source URL must use http or https" ;;
+			esac
+			;;
 		watchdog_enabled|watchdog_auto_recover|watchdog_restart_engine|auto_pass_node_endpoints)
 			case "$value" in 0|1) ;; *) die "$key must be 0 or 1" ;; esac
 			;;
 		esac
 	case "$key" in
-		active_profile|service_enabled|direct_dns_upstreams|bypass_sources4|auto_pass_node_endpoints|watchdog_enabled|watchdog_auto_recover|watchdog_restart_engine)
+		active_profile|service_enabled|direct_dns_upstreams|bypass_sources4|auto_pass_node_endpoints|cn_apnic_source_url|watchdog_enabled|watchdog_auto_recover|watchdog_restart_engine)
 			draft_change_begin
 			set_draft_setting "$key" "$value"
 			draft_change_commit
@@ -1217,6 +1227,7 @@ cmd_apply_draft() {
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='draft_direct_dns_upstreams'),value),updated_at=CURRENT_TIMESTAMP WHERE key='direct_dns_upstreams';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='draft_bypass_sources4'),value),updated_at=CURRENT_TIMESTAMP WHERE key='bypass_sources4';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='draft_auto_pass_node_endpoints'),value),updated_at=CURRENT_TIMESTAMP WHERE key='auto_pass_node_endpoints';
+		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='draft_cn_apnic_source_url'),value),updated_at=CURRENT_TIMESTAMP WHERE key='cn_apnic_source_url';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='draft_watchdog_enabled'),value),updated_at=CURRENT_TIMESTAMP WHERE key='watchdog_enabled';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='draft_watchdog_auto_recover'),value),updated_at=CURRENT_TIMESTAMP WHERE key='watchdog_auto_recover';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='draft_watchdog_restart_engine'),value),updated_at=CURRENT_TIMESTAMP WHERE key='watchdog_restart_engine';
@@ -1498,6 +1509,19 @@ cmd_data_update_status() {
 	"$DATA_STATUS_TOOL" job-status "$1"
 }
 
+cmd_data_cn_list() {
+	query="${1:-}"
+	limit="${2:-100}"
+	is_uint "$limit" && [ "$limit" -ge 1 ] && [ "$limit" -le 500 ] ||
+		die "CN entry limit must be between 1 and 500"
+	[ "${#query}" -le 64 ] || die "CN entry query is too long"
+	case "$query" in
+		*[!0-9A-Za-z:.%/-]*) die "invalid CN entry query" ;;
+	esac
+	[ -x "$DATA_STATUS_TOOL" ] || die "data status helper is not installed"
+	"$DATA_STATUS_TOOL" cn-list "$query" "$limit"
+}
+
 cmd_data_update_run() {
 	job_dir="$1"
 	component="$2"
@@ -1507,7 +1531,14 @@ cmd_data_update_run() {
 	job_rc=0
 	if [ "$component" = apnic ]; then
 		data_job_write "$job_dir" stage apnic-download
-		"$CN_IP_UPDATER" --refresh >> "$job_dir/output" 2>> "$job_dir/error" || job_rc=$?
+		apnic_source_url="$(setting cn_apnic_source_url)"
+		if [ -n "$apnic_source_url" ]; then
+			V2RAYB_APNIC_DELEGATED_URL="$apnic_source_url" \
+				"$CN_IP_UPDATER" --refresh >> "$job_dir/output" 2>> "$job_dir/error" || job_rc=$?
+		else
+			printf '%s\n' 'APNIC source URL is empty' >> "$job_dir/error"
+			job_rc=1
+		fi
 	else
 		data_job_write "$job_dir" stage apk-index
 		"$APK_BIN" update >> "$job_dir/output" 2>> "$job_dir/error" || job_rc=$?
@@ -2810,6 +2841,8 @@ cmd_status() {
 	printf 'draft_bypass_sources4=%s\n' "$(setting draft_bypass_sources4)"
 	printf 'auto_pass_node_endpoints=%s\n' "$(setting auto_pass_node_endpoints)"
 	printf 'draft_auto_pass_node_endpoints=%s\n' "$(setting draft_auto_pass_node_endpoints)"
+	printf 'cn_apnic_source_url=%s\n' "$(setting cn_apnic_source_url)"
+	printf 'draft_cn_apnic_source_url=%s\n' "$(setting draft_cn_apnic_source_url)"
 	printf 'active_engine=%s\n' "$(selected_engine)"
 	printf 'active_profile=%s\n' "$(setting active_profile)"
 	printf 'service_enabled=%s\n' "$(setting service_enabled)"
@@ -2938,6 +2971,7 @@ Usage:
   v2rayBctl get-profile PROFILE_ID
   v2rayBctl get-profile-rules PROFILE_ID
   v2rayBctl data-status
+  v2rayBctl data-cn-list [QUERY] [LIMIT]
   v2rayBctl data-update-start apnic|geoip
   v2rayBctl data-update-status JOB_ID
   v2rayBctl dns-state
@@ -2987,6 +3021,7 @@ case "$command" in
 	delete-profile) [ "$#" -eq 1 ] || usage; cmd_delete_profile "$1" ;;
 	select-profile) [ "$#" -eq 1 ] || usage; cmd_select_profile "$1" ;;
 	data-status) [ "$#" -eq 0 ] || usage; cmd_data_status ;;
+	data-cn-list) [ "$#" -ge 0 ] && [ "$#" -le 2 ] || usage; cmd_data_cn_list "${1:-}" "${2:-100}" ;;
 	data-update-start) [ "$#" -eq 1 ] || usage; cmd_data_update_start "$1" ;;
 	data-update-run) [ "$#" -eq 2 ] || usage; cmd_data_update_run "$1" "$2" ;;
 	data-update-status) [ "$#" -eq 1 ] || usage; cmd_data_update_status "$1" ;;

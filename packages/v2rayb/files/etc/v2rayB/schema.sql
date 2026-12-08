@@ -182,7 +182,9 @@ INSERT OR IGNORE INTO settings(key, value) VALUES
     ('bypass_sources4', ''),
     ('draft_bypass_sources4', ''),
     ('auto_pass_node_endpoints', '0'),
-    ('draft_auto_pass_node_endpoints', '0');
+    ('draft_auto_pass_node_endpoints', '0'),
+    ('cn_apnic_source_url', 'https://ftp.apnic.net/stats/apnic/delegated-apnic-latest'),
+    ('draft_cn_apnic_source_url', 'https://ftp.apnic.net/stats/apnic/delegated-apnic-latest');
 
 INSERT OR IGNORE INTO schema_migrations(version) VALUES (1);
 INSERT OR IGNORE INTO schema_migrations(version) VALUES (2);

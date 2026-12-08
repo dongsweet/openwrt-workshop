@@ -452,11 +452,15 @@ const methods = {
 			let key = string_arg(request, 'key');
 			let value = string_arg(request, 'value');
 			if (key != 'service_enabled' && key != 'direct_dns_upstreams' &&
-			    key != 'bypass_sources4' && key != 'auto_pass_node_endpoints' && key != 'watchdog_enabled' &&
+			    key != 'bypass_sources4' && key != 'auto_pass_node_endpoints' &&
+			    key != 'cn_apnic_source_url' && key != 'watchdog_enabled' &&
 			    key != 'watchdog_auto_recover' && key != 'watchdog_restart_engine')
 				return { success: false, error: 'Unsupported setting' };
 			if (key == 'bypass_sources4' && length(value) > 8192)
 				return { success: false, error: 'Bypass source list is too long' };
+			if (key == 'cn_apnic_source_url' &&
+			    (length(value) > 2048 || !match(value, /^https?:\/\/[^\s]+$/)))
+				return { success: false, error: 'APNIC source URL must use http or https' };
 
 			let result = ctl([ 'set-setting', key, value ]);
 			return result.code == 0 ? { success: true } : failed(result);
@@ -476,6 +480,33 @@ const methods = {
 			}
 			catch (e) {
 				return { success: false, error: 'Data status could not be read' };
+			}
+		}
+	},
+
+	data_cn_entries: {
+		args: { query: '', limit: '100' },
+		call: function(request) {
+			let query = string_arg(request, 'query');
+			let limit = string_arg(request, 'limit') || '100';
+			if (length(query) > 64 || !match(query, /^[0-9A-Za-z:.%\/-]*$/))
+				return { success: false, error: 'Invalid CN entry query' };
+			if (!match(limit, /^[0-9]+$/))
+				return { success: false, error: 'Invalid CN entry limit' };
+			let count = +limit;
+			if (count < 1 || count > 500)
+				return { success: false, error: 'Invalid CN entry limit' };
+			let result = ctl([ 'data-cn-list', query, limit ]);
+			if (result.code != 0)
+				return failed(result);
+			try {
+				let data = json(result.output);
+				return (type(data) == 'object')
+					? { success: true, result: data }
+					: { success: false, error: 'CN entry list could not be read' };
+			}
+			catch (e) {
+				return { success: false, error: 'CN entry list could not be read' };
 			}
 		}
 	},

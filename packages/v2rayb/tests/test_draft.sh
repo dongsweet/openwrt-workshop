@@ -114,6 +114,20 @@ service_version="$("$sqlite" "$V2RAYB_DB" "SELECT value FROM settings WHERE key=
 "$ctl" set-setting bypass_sources4 ''
 "$ctl" apply-draft
 
+# The APNIC source URL is an explicit global setting and follows the same lifecycle.
+"$ctl" set-setting cn_apnic_source_url https://example.test/apnic
+"$ctl" status | grep -q '^cn_apnic_source_url=https://ftp.apnic.net/stats/apnic/delegated-apnic-latest$'
+"$ctl" status | grep -q '^draft_cn_apnic_source_url=https://example.test/apnic$'
+"$ctl" revert-draft
+"$ctl" status | grep -q '^draft_cn_apnic_source_url=https://ftp.apnic.net/stats/apnic/delegated-apnic-latest$'
+if "$ctl" set-setting cn_apnic_source_url ftp://example.test/apnic >/dev/null 2>&1; then
+	echo "invalid APNIC source URL unexpectedly accepted" >&2
+	exit 1
+fi
+"$ctl" set-setting cn_apnic_source_url https://example.test/apnic
+"$ctl" apply-draft
+"$ctl" status | grep -q '^cn_apnic_source_url=https://example.test/apnic$'
+
 # Force-proxy domains are owned by the profile policy and follow draft/apply/revert.
 "$ctl" update-profile 1 original-profile 1 223.5.5.5:53 '80,443' 1 1 1 'xn--ngstr-lra8j.com' '' 0 12345 1 12346 '' 'Services.GoogleApis.CN example.com' >/dev/null
 "$ctl" get-profile 1 | python3 "$ROOT/tests/profile-json-assert.py" force_proxy_domains services.googleapis.cn,example.com

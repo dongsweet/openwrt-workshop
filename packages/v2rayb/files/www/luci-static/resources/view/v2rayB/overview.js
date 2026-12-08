@@ -189,7 +189,48 @@ const _zh = {
 	'DNS result': 'DNS 结果',
 	'DNS route': 'DNS 路由',
 	'DNS routing': 'DNS 路由',
+	'Data': '数据',
 	'Data maintenance': '数据维护',
+	'Effective CN routing': '当前 CN 分流链路',
+	'Layer': '层级',
+	'Rule': '规则',
+	'State': '状态',
+	'Package': '软件包',
+	'CN IPv4 ranges': 'CN IPv4 范围',
+	'nftables prefilter': 'nftables 前置过滤',
+	'Engine fallback': '引擎兜底',
+	'APNIC source URL': 'APNIC 来源 URL',
+	'Used only by the explicit APNIC update action. Save or reset this URL with the page actions.': '仅由明确的 APNIC 更新操作使用。请通过页面底部操作保存或重置此 URL。',
+	'Active prefilter': '当前前置过滤',
+	'Current source': '当前来源',
+	'File': '文件',
+	'Records': '记录数',
+	'bundled': '内置',
+	'Size': '大小',
+	'Updated': '更新时间',
+	'View CN ranges': '查看 CN 范围',
+	'Search CN ranges': '搜索 CN 范围',
+	'Search by address or prefix fragment.': '按地址或前缀片段搜索。',
+	'Search': '搜索',
+	'Close': '关闭',
+	'IP address or prefix': 'IP 地址或前缀',
+	'Loading CN entries...': '正在读取 CN 条目……',
+	'CN entry list could not be read.': '无法读取 CN 条目列表。',
+	'CN IPv4 range': 'CN IPv4 范围',
+	'No matching CN range.': '没有匹配的 CN 范围。',
+	'Showing %s of %s entries.': '显示 %s / %s 条。',
+	'V2Ray / Xray shared geo data': 'V2Ray / Xray 共享地理数据',
+	'Consumers': '使用方',
+	'V2Ray + Xray': 'V2Ray + Xray',
+	'GeoIP database': 'GeoIP 数据库',
+	'GeoSite database': 'GeoSite 数据库',
+	'No engine geo data available.': '暂无引擎地理数据。',
+	'V2Ray and Xray use the same geo data files on this system.': '当前系统中 V2Ray 与 Xray 使用相同的地理数据文件。',
+	'V2Ray and Xray use separate geo data files on this system.': '当前系统中 V2Ray 与 Xray 使用不同的地理数据文件。',
+	'Update engine geo data': '更新引擎地理数据',
+	'No CN routing state available.': '暂无 CN 分流状态。',
+	'Property': '属性',
+	'Value': '值',
 	'Dataset': '数据集',
 	'Update GeoIP': '更新 GeoIP',
 	'GeoIP database': 'GeoIP 数据库',
@@ -425,6 +466,9 @@ const callNodeProbeStatus = rpc.declare({
 });
 const callDataStatus = rpc.declare({
 	object: 'luci.v2rayb', method: 'data_status', expect: { '': {} }, reject: true
+});
+const callDataCnEntries = rpc.declare({
+	object: 'luci.v2rayb', method: 'data_cn_entries', params: [ 'query', 'limit' ], expect: { '': {} }, reject: true
 });
 const callDataUpdateStart = rpc.declare({
 	object: 'luci.v2rayb', method: 'data_update_start', params: [ 'component' ], expect: { '': {} }, reject: true
@@ -1393,6 +1437,16 @@ return view.extend({
 		const autoPassNodeEndpoints = checkbox({}, configuredAutoPassNodeEndpoints);
 		pageView.autoPassNodeEndpointsDesired = configuredAutoPassNodeEndpoints;
 		pageView.autoPassNodeEndpointsDirty = false;
+		const configuredCnApnicSourceUrl = draftPending
+			? (status.draft_cn_apnic_source_url || status.cn_apnic_source_url || '')
+			: (status.cn_apnic_source_url || '');
+		const cnApnicSourceInput = E('input', {
+			class: 'cbi-input-text v2rayb-form-wide', type: 'url', maxlength: '2048',
+			value: configuredCnApnicSourceUrl,
+			placeholder: 'https://ftp.apnic.net/stats/apnic/delegated-apnic-latest'
+		});
+		pageView.cnApnicSourceDesired = configuredCnApnicSourceUrl;
+		pageView.cnApnicSourceDirty = false;
 		const configuredWatchdogEnabled = draftPending
 			? status.draft_watchdog_enabled !== '0'
 			: status.watchdog_enabled !== '0';
@@ -1481,7 +1535,7 @@ return view.extend({
 			return this.serviceEnabledDirty || this.watchdogEnabledDirty ||
 				this.watchdogAutoRecoverDirty || this.watchdogRestartEngineDirty ||
 				this.activeProfileDirty || this.directDnsDirty || this.bypassSourcesDirty ||
-				this.autoPassNodeEndpointsDirty || this.pendingOperations.length > 0;
+				this.autoPassNodeEndpointsDirty || this.cnApnicSourceDirty || this.pendingOperations.length > 0;
 		};
 		pageView.refreshActiveProfileSelect = function() {
 			const current = String(activeProfile || '');
@@ -1506,6 +1560,8 @@ return view.extend({
 			if (this.autoPassNodeEndpointsDirty)
 				chain = chain.then(() => callSetSetting('auto_pass_node_endpoints',
 					this.autoPassNodeEndpointsDesired ? '1' : '0'));
+			if (this.cnApnicSourceDirty)
+				chain = chain.then(() => callSetSetting('cn_apnic_source_url', this.cnApnicSourceDesired));
 			for (const operation of this.pendingOperations)
 				chain = chain.then(result => {
 					if (result && result.success === false)
@@ -1525,6 +1581,7 @@ return view.extend({
 					this.directDnsDirty = false;
 					this.bypassSourcesDirty = false;
 					this.autoPassNodeEndpointsDirty = false;
+					this.cnApnicSourceDirty = false;
 					this.pendingOperations = [];
 				}
 				return result;
@@ -1566,6 +1623,11 @@ return view.extend({
 		autoPassNodeEndpoints.addEventListener('change', () => {
 			pageView.autoPassNodeEndpointsDesired = autoPassNodeEndpoints.checked;
 			pageView.autoPassNodeEndpointsDirty = autoPassNodeEndpoints.checked !== configuredAutoPassNodeEndpoints;
+			updateLocalChangesNotice();
+		});
+		cnApnicSourceInput.addEventListener('input', () => {
+			pageView.cnApnicSourceDesired = cnApnicSourceInput.value.trim();
+			pageView.cnApnicSourceDirty = pageView.cnApnicSourceDesired !== configuredCnApnicSourceUrl;
 			updateLocalChangesNotice();
 		});
 		watchdogEnabled.addEventListener('change', () => {
@@ -2173,56 +2235,154 @@ return view.extend({
 		const deferredDnsState = {};
 		const dataPaneContent = E('div', {}, E('p', { class: 'cbi-value-description' }, _('Loading data status...')));
 		const runtimePaneContent = E('div', {}, E('p', { class: 'cbi-value-description' }, _('Loading DNS status...')));
-		const runtimePane = [ runtimePaneContent, dataPaneContent ];
+		const runtimePane = [ runtimePaneContent ];
+		const dataPane = [ dataPaneContent ];
 
 		function formatDataTime(value) {
 			const seconds = Number(value || 0);
 			return seconds ? new Date(seconds * 1000).toLocaleString() : '-';
 		}
+		function formatDataSize(value) {
+			const bytes = Number(value || 0);
+			if (!bytes)
+				return '-';
+			if (bytes >= 1048576)
+				return String(Math.round(bytes / 1048576)) + ' MiB';
+			if (bytes >= 1024)
+				return String(Math.round(bytes / 1024)) + ' KiB';
+			return String(bytes) + ' B';
+		}
+		function dataEnabledLabel(value) {
+			return value ? _('Enabled') : _('Disabled');
+		}
+		function showCnRangeList() {
+			const query = E('input', {
+				class: 'cbi-input-text', type: 'text', maxlength: '64',
+				placeholder: _('IP address or prefix')
+			});
+			const resultBox = E('div', {}, E('p', { class: 'cbi-value-description' }, _('Loading CN entries...')));
+			const hint = E('div', { class: 'cbi-value-description' }, '');
+			async function search() {
+				resultBox.replaceChildren(E('p', { class: 'cbi-value-description' }, _('Loading CN entries...')));
+				try {
+					const result = await callDataCnEntries(query.value.trim(), '200');
+					if (!result || !result.success)
+						throw result || new Error(_('CN entry list could not be read.'));
+					const entries = (result.result && result.result.entries) || [];
+					const total = (result.result && result.result.total) || 0;
+					hint.textContent = _('Showing %s of %s entries.').format(entries.length, total);
+					resultBox.replaceChildren(table(
+						[ _('CN IPv4 range') ],
+						entries.map(entry => [ E('code', {}, entry) ]),
+						_('No matching CN range.'), true
+					));
+				}
+				catch (error) {
+					hint.textContent = errorMessage(error);
+					resultBox.replaceChildren();
+				}
+			}
+			ui.showModal(_('CN IPv4 ranges'), [
+				E('div', { class: 'cbi-section' }, [
+					field(_('Search CN ranges'), query, _('Search by address or prefix fragment.')),
+					E('div', { class: 'cbi-page-actions' }, [
+						E('button', { class: 'cbi-button cbi-button-action', type: 'button', click: search }, _('Search')),
+						E('button', { class: 'cbi-button', type: 'button', click: () => ui.hideModal() }, _('Close'))
+					]),
+					hint,
+					resultBox
+				])
+			]);
+			search();
+		}
 		function renderDataStatus(result) {
 			const data = (result && result.status) || {};
+			const routing = data.cn_routing || {};
 			const apnic = data.apnic || {};
 			const geoip = data.geoip || {};
+			const geosite = data.geosite || {};
 			const statusText = E('span', { class: 'v2rayb-help' }, '');
 			const apnicButton = E('button', {
 				class: 'cbi-button cbi-button-action', type: 'button',
-				click: () => startDataUpdate('apnic', statusText, apnicButton, geoipButton)
+				click: () => startDataUpdate('apnic', statusText, [ apnicButton, geoipButton ])
 			}, _('Update APNIC'));
 			const geoipButton = E('button', {
 				class: 'cbi-button cbi-button-action', type: 'button',
-				click: () => startDataUpdate('geoip', statusText, apnicButton, geoipButton)
-			}, _('Update GeoIP'));
+				click: () => startDataUpdate('geoip', statusText, [ apnicButton, geoipButton ])
+			}, _('Update engine geo data'));
+			const rangeButton = E('button', {
+				class: 'cbi-button cbi-button-action', type: 'button', click: showCnRangeList
+			}, _('View CN ranges'));
+			const engineConsumers = _('V2Ray + Xray');
 			dataPaneContent.replaceChildren(
 				E('div', { class: 'cbi-section' }, [
-					E('h3', {}, _('Data maintenance')),
-					table([ _('Dataset'), _('Source'), _('Records'), _('Updated'), _('Actions') ], [
+					E('h3', {}, _('Effective CN routing')),
+					table([ _('Layer'), _('Rule'), _('State'), _('Source') ], [
 						[
-							_('APNIC China IPv4'),
-							apnic.source || '/etc/v2rayB/rules/direct_ipv4.txt',
-							String(apnic.records || 0) + ' / ' + String(apnic.bundled_records || 0),
-							formatDataTime(apnic.updated_at),
-							apnicButton
+							_('nftables prefilter'),
+							E('code', {}, routing.nft_static_set || 'direct_static4'),
+							dataEnabledLabel(routing.apnic_prefilter),
+							_('APNIC China IPv4')
 						],
 						[
-							_('GeoIP database'),
-							geoip.package || 'v2ray-geoip',
-							geoip.size ? String(Math.round(geoip.size / 1048576)) + ' MiB' : '-',
-							formatDataTime(geoip.updated_at),
-							geoipButton
+							_('Engine fallback'),
+							E('code', {}, routing.engine_rule || 'geoip:cn'),
+							dataEnabledLabel(routing.engine_geoip_fallback),
+							(routing.active_engine || '-') + ' GeoIP'
+						],
+						[
+							_('Domain strategy'),
+							E('code', {}, routing.domain_strategy || 'IPIfNonMatch'),
+							'-',
+							_('Profile policy')
 						]
+					], _('No CN routing state available.'))
+				]),
+				E('div', { class: 'cbi-section' }, [
+					E('h3', {}, _('APNIC China IPv4')),
+					field(_('APNIC source URL'), cnApnicSourceInput,
+						_('Used only by the explicit APNIC update action. Save or reset this URL with the page actions.')),
+					table([ _('Property'), _('Value') ], [
+						[ _('Active prefilter'), dataEnabledLabel(apnic.enabled) ],
+						[ _('Current source'), apnic.source || '-' ],
+						[ _('File'), E('code', {}, apnic.file || '-') ],
+						[ _('Records'), String(apnic.records || 0) + ' / ' + String(apnic.bundled_records || 0) + ' ' + _('bundled') ],
+						[ _('Size'), formatDataSize(apnic.size) ],
+						[ _('Updated'), formatDataTime(apnic.updated_at) ]
 					], _('No data status available.')),
+					E('div', { class: 'cbi-page-actions' }, [ rangeButton, apnicButton ])
+				]),
+				E('div', { class: 'cbi-section' }, [
+					E('h3', {}, _('V2Ray / Xray shared geo data')),
+					table([ _('Dataset'), _('Consumers'), _('Package'), _('Size'), _('Updated') ], [
+						[
+							_('GeoIP database'), engineConsumers,
+							geoip.package_version || geoip.package || 'v2ray-geoip',
+							formatDataSize(geoip.size), formatDataTime(geoip.updated_at)
+						],
+						[
+							_('GeoSite database'), engineConsumers,
+							geosite.package_version || geosite.package || 'v2ray-geosite',
+							formatDataSize(geosite.size), formatDataTime(geosite.updated_at)
+						]
+					], _('No engine geo data available.')),
+					E('div', { class: 'cbi-value-description' },
+						geoip.shared_with_xray && geosite.shared_with_xray
+							? _('V2Ray and Xray use the same geo data files on this system.')
+							: _('V2Ray and Xray use separate geo data files on this system.')),
+					E('div', { class: 'cbi-page-actions' }, [ geoipButton ]),
 					statusText
 				])
 			);
 		}
-		function pollDataUpdate(jobId, statusText, apnicButton, geoipButton) {
+		function pollDataUpdate(jobId, statusText, buttons) {
 			callDataUpdateStatus(jobId).then(result => {
 				if (!result || !result.success)
 					throw result || new Error(_('Data update status could not be read.'));
 				const updateStatus = result.status || {};
 				if (updateStatus.status === 'running' || updateStatus.status === 'queued') {
 					statusText.textContent = _('Update is running: %s').format(updateStatus.stage || updateStatus.status);
-					window.setTimeout(() => pollDataUpdate(jobId, statusText, apnicButton, geoipButton), 1500);
+					window.setTimeout(() => pollDataUpdate(jobId, statusText, buttons), 1500);
 					return;
 				}
 				if (updateStatus.status !== 'done')
@@ -2231,22 +2391,19 @@ return view.extend({
 				return loadDataStatus();
 			}).catch(error => {
 				statusText.textContent = errorMessage(error);
-				apnicButton.disabled = false;
-				geoipButton.disabled = false;
+				buttons.forEach(button => { button.disabled = false; });
 			});
 		}
-		function startDataUpdate(component, statusText, apnicButton, geoipButton) {
-			apnicButton.disabled = true;
-			geoipButton.disabled = true;
+		function startDataUpdate(component, statusText, buttons) {
+			buttons.forEach(button => { button.disabled = true; });
 			statusText.textContent = _('Starting data update...');
 			callDataUpdateStart(component).then(result => {
 				if (!result || !result.success)
 					throw result || new Error(_('Data update could not be started.'));
-				pollDataUpdate(result.job_id, statusText, apnicButton, geoipButton);
+				pollDataUpdate(result.job_id, statusText, buttons);
 			}).catch(error => {
 				statusText.textContent = errorMessage(error);
-				apnicButton.disabled = false;
-				geoipButton.disabled = false;
+				buttons.forEach(button => { button.disabled = false; });
 			});
 		}
 		function loadDataStatus() {
@@ -2512,6 +2669,7 @@ return view.extend({
 				{ id: 'overview', title: _('Overview'), nodes: overview },
 				{ id: 'nodes', title: _('Nodes'), nodes: nodePane },
 				{ id: 'profiles', title: _('Profiles'), nodes: profilePane },
+				{ id: 'data', title: _('Data'), nodes: dataPane },
 				{ id: 'runtime', title: _('DNS and proxy'), nodes: runtimePane },
 				{ id: 'diagnostics', title: _('Diagnostics'), nodes: diagnosticsPane, onActivate: loadV2rayConfig },
 				{ id: 'logs', title: _('Logs'), nodes: logsPane, onActivate: loadLogs }
