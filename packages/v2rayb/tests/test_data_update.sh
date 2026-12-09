@@ -11,9 +11,10 @@ cat > "$TEST_DIR/bin/cn-update" <<'EOF'
 printf '%s\n' "$*" >> "$V2RAYB_TEST_CN_CALLS"
 printf '%s\n' 'records=2 changed=1'
 EOF
-cat > "$TEST_DIR/bin/apk" <<'EOF'
+cat > "$TEST_DIR/bin/geodata-update" <<'EOF'
 #!/bin/sh
-printf '%s\n' "$*" >> "$V2RAYB_TEST_APK_CALLS"
+printf '%s\n' "$*" >> "$V2RAYB_TEST_GEODATA_CALLS"
+printf '%s\n' 'version=202612082203 changed=1'
 EOF
 cat > "$TEST_DIR/bin/data-status" <<'EOF'
 #!/bin/sh
@@ -36,7 +37,7 @@ done
 printf '%s\n' "$$" > "$pidfile"
 "$worker"
 EOF
-chmod +x "$TEST_DIR/bin/cn-update" "$TEST_DIR/bin/apk" "$TEST_DIR/bin/data-status" \
+chmod +x "$TEST_DIR/bin/cn-update" "$TEST_DIR/bin/geodata-update" "$TEST_DIR/bin/data-status" \
 	"$TEST_DIR/bin-sync/start-stop-daemon"
 
 export V2RAYB_DB="$TEST_DIR/db"
@@ -46,10 +47,10 @@ export V2RAYB_RULE_DIR="$TEST_DIR/rules"
 export V2RAYB_SQLITE3="$ROOT/tests/sqlite3-wrapper.py"
 export V2RAYB_PROFILE_JSON_READER="$ROOT/tests/profile-json-read"
 export V2RAYB_CN_IP_UPDATER="$TEST_DIR/bin/cn-update"
-export V2RAYB_APK_BIN="$TEST_DIR/bin/apk"
+export V2RAYB_GEODATA_UPDATER="$TEST_DIR/bin/geodata-update"
 export V2RAYB_DATA_STATUS_TOOL="$TEST_DIR/bin/data-status"
 export V2RAYB_TEST_CN_CALLS="$TEST_DIR/cn-calls"
-export V2RAYB_TEST_APK_CALLS="$TEST_DIR/apk-calls"
+export V2RAYB_TEST_GEODATA_CALLS="$TEST_DIR/geodata-calls"
 
 ctl="$ROOT/files/usr/libexec/v2rayB/v2rayBctl"
 "$ctl" init-db
@@ -80,8 +81,7 @@ run_job apnic
 grep -qx -- '--refresh' "$V2RAYB_TEST_CN_CALLS"
 
 run_job geoip
-grep -qx -- 'update' "$V2RAYB_TEST_APK_CALLS"
-grep -qx -- 'add --upgrade v2ray-geoip v2ray-geosite' "$V2RAYB_TEST_APK_CALLS"
+grep -q 'version=202612082203' "$TEST_DIR/state/data-jobs/geoip/output"
 
 "$ctl" data-cn-list 1.0 25 | grep -q '"entries":\["1.0.1.0/24"\]'
 if "$ctl" data-cn-list 1.0 501 >/dev/null 2>&1; then

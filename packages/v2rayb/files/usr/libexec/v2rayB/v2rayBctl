@@ -19,9 +19,9 @@ SUBSCRIPTION_DOWNLOAD_GROUP="${V2RAYB_SUBSCRIPTION_DOWNLOAD_GROUP:-nogroup}"
 PROFILE_JSON_READER="${V2RAYB_PROFILE_JSON_READER:-/usr/libexec/v2rayB/v2rayB-profile-json-read}"
 DATA_STATUS_TOOL="${V2RAYB_DATA_STATUS_TOOL:-/usr/libexec/v2rayB/v2rayB-data-status}"
 CN_IP_UPDATER="${V2RAYB_CN_IP_UPDATER:-/usr/libexec/v2rayB/v2rayB-cn-ip-update}"
+GEODATA_UPDATER="${V2RAYB_GEODATA_UPDATER:-/usr/libexec/v2rayB/v2rayB-geodata-update}"
 DATA_JOB_ROOT="$STATE_DIR/data-jobs"
 DATA_ACTIVE_JOB="$STATE_DIR/data-update-active"
-APK_BIN="${V2RAYB_APK_BIN:-apk}"
 SQLITE3="${V2RAYB_SQLITE3:-sqlite3}"
 V2RAY_BIN="${V2RAYB_V2RAY_BIN:-/usr/bin/v2ray}"
 XRAY_BIN="${V2RAYB_XRAY_BIN:-/usr/bin/xray}"
@@ -1522,19 +1522,8 @@ cmd_data_update_run() {
 		data_job_write "$job_dir" stage apnic-download
 		"$CN_IP_UPDATER" --refresh >> "$job_dir/output" 2>> "$job_dir/error" || job_rc=$?
 	else
-		data_job_write "$job_dir" stage apk-index
-		"$APK_BIN" update >> "$job_dir/output" 2>> "$job_dir/error" || job_rc=$?
-		if [ "$job_rc" -eq 0 ]; then
-			data_job_write "$job_dir" stage geoip-package
-			"$APK_BIN" add --upgrade v2ray-geoip v2ray-geosite >> "$job_dir/output" 2>> "$job_dir/error" || job_rc=$?
-		fi
-		if [ "$job_rc" -eq 0 ]; then
-			data_job_write "$job_dir" stage service-refresh
-			state="$("$0" status 2>/dev/null | sed -n 's/^state=//p' | head -n1)"
-			if [ "$state" = proxy ]; then
-				"$INIT_SCRIPT" restart refresh >> "$job_dir/output" 2>> "$job_dir/error" || job_rc=$?
-			fi
-		fi
+		data_job_write "$job_dir" stage geodata-download
+		"$GEODATA_UPDATER" >> "$job_dir/output" 2>> "$job_dir/error" || job_rc=$?
 	fi
 	if [ "$job_rc" -eq 0 ]; then
 		data_job_write "$job_dir" stage complete
@@ -1603,13 +1592,13 @@ EOF
 		die "cannot prepare data update worker"
 	}
 	if command -v start-stop-daemon >/dev/null 2>&1; then
-		V2RAYB_CN_IP_UPDATER="$CN_IP_UPDATER" V2RAYB_APK_BIN="$APK_BIN" \
+		V2RAYB_CN_IP_UPDATER="$CN_IP_UPDATER" V2RAYB_GEODATA_UPDATER="$GEODATA_UPDATER" \
 		start-stop-daemon -S -b -x "$worker" -m -p "$DATA_ACTIVE_JOB/pid" || {
 			rm -rf "$DATA_ACTIVE_JOB" "$job_dir" "$worker"
 			die "cannot start data update worker"
 		}
 	else
-		V2RAYB_CN_IP_UPDATER="$CN_IP_UPDATER" V2RAYB_APK_BIN="$APK_BIN" \
+		V2RAYB_CN_IP_UPDATER="$CN_IP_UPDATER" V2RAYB_GEODATA_UPDATER="$GEODATA_UPDATER" \
 		"$worker" </dev/null >/dev/null 2>&1 &
 		printf '%s\n' "$!" > "$DATA_ACTIVE_JOB/pid"
 	fi

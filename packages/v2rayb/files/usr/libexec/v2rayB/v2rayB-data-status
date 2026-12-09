@@ -16,6 +16,8 @@ const xrayGeoipFile = getenv('V2RAYB_XRAY_GEOIP_FILE') || '/usr/share/xray/geoip
 const xrayGeositeFile = getenv('V2RAYB_XRAY_GEOSITE_FILE') || '/usr/share/xray/geosite.dat';
 const geoipPackage = getenv('V2RAYB_GEOIP_PACKAGE') || 'v2ray-geoip';
 const geositePackage = getenv('V2RAYB_GEOSITE_PACKAGE') || 'v2ray-geosite';
+const geodataVersionFile = getenv('V2RAYB_GEODATA_VERSION_FILE') || '/tmp/v2rayB/geodata-version';
+const geodataFeed = getenv('V2RAYB_GEO_FEED') || 'Loyalsoldier/v2ray-rules-dat';
 
 function read_file(path) {
 	try {
@@ -72,6 +74,10 @@ function package_version(name) {
 	return length(fields) > 0 ? fields[0] : '';
 }
 
+function geodata_version() {
+	return replace(read_file(geodataVersionFile), /^\s+|\s+$/g, '');
+}
+
 function same_file(leftPath, rightPath) {
 	let left = file_info(leftPath);
 	let right = file_info(rightPath);
@@ -92,7 +98,6 @@ function asset_status(path, packageName, companionPath) {
 		shared_with_xray: same_file(path, companionPath)
 	};
 }
-
 function read_job(job_id) {
 	if (!match(job_id, /^[0-9]+-[0-9]+$/))
 		return null;
@@ -126,8 +131,13 @@ function data_status() {
 	let apnicPrefilter = bypassChina && runtime.profile_apnic_enabled == '1';
 	let geoip = asset_status(geoipFile, geoipPackage, xrayGeoipFile);
 	let geosite = asset_status(geositeFile, geositePackage, xrayGeositeFile);
+	let version = geodata_version();
 	geoip.engines = [ 'V2Ray', 'Xray' ];
 	geosite.engines = [ 'V2Ray', 'Xray' ];
+	geoip.feed = geodataFeed;
+	geosite.feed = geodataFeed;
+	geoip.data_version = version;
+	geosite.data_version = version;
 	return {
 		cn_routing: {
 			bypass_china: bypassChina,

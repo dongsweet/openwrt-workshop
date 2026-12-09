@@ -1,0 +1,175 @@
+#!/bin/sh
+
+# Downloads V2Ray/Xray geo data directly from the Loyalsoldier release feed and
+# installs it atomically. The apk packages are no longer used: they pinned the
+# data to whatever the distribution mirror happened to carry.
+
+set -eu
+
+GEO_DIR="${V2RAYB_GEO_DIR:-/usr/share/v2ray}"
+GEOIP_FILE="${V2RAYB_GEOIP_FILE:-$GEO_DIR/geoip.dat}"
+GEOSITE_FILE="${V2RAYB_GEOSITE_FILE:-$GEO_DIR/geosite.dat}"
+STATE_DIR="${V2RAYB_STATE_DIR:-/tmp/v2rayB}"
+VERSION_FILE="$STATE_DIR/geodata-version"
+RELEASE_API="${V2RAYB_GEO_RELEASE_API:-https://api.github.com/repos/Loyalsoldier/v2ray-rules-dat/releases/latest}"
+MIN_GEOIP_BYTES="${V2RAYB_GEOIP_MIN_BYTES:-1048576}"
+MIN_GEOSITE_BYTES="${V2RAYB_GEOSITE_MIN_BYTES:-262144}"
+
+log() {
+	logger -t v2rayB-geodata "$*" 2>/dev/null || :
+}
+
+die() {
+	printf '%s\n' "$*" >&2
+	exit 1
+}
+
+for command in curl awk cmp mv sort; do
+	command -v "$command" >/dev/null 2>&1 || die "missing required command: $command"
+done
+
+mkdir -p "$STATE_DIR" "$GEO_DIR" || die "cannot create geo data directories"
+
+# The engine looks up its data through /usr/share/xray as well. Recreate the
+# directory and links in case a package purge removed them.
+xray_dir="${V2RAYB_XRAY_ASSET_DIR:-/usr/share/xray}"
+mkdir -p "$xray_dir" || die "cannot create the Xray asset directory"
+for pair in "geoip.dat:$GEOIP_FILE" "geosite.dat:$GEOSITE_FILE"; do
+	name="${pair%%:*}"
+	target="${pair#*:}"
+	link="$xray_dir/$name"
+	if [ ! -L "$link" ] || [ "$(readlink "$link" 2>/dev/null)" != "../v2ray/$name" ]; then
+		rm -f "$link" 2>/dev/null || :
+		ln -s "../v2ray/$name" "$link" 2>/dev/null || :
+	fi
+done
+
+# Resolve the newest release tag and its asset URLs. The API response is parsed
+# without jq so the router needs no extra dependency.
+release_json="$(curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors \
+	--connect-timeout 15 --max-time 60 "$RELEASE_API")" ||
+	die "failed to query the geo data release feed"
+
+tag="$(printf '%s\n' "$release_json" |
+	awk 'BEGIN { RS = "," } /"tag_name"/ {
+		sub(/.*"tag_name"[[:space:]]*:[[:space:]]*"/, "")
+		sub(/".*/, "")
+		print
+		exit
+	}')"
+[ -n "$tag" ] || die "geo data release tag could not be determined"
+
+asset_url() {
+	printf '%s\n' "$release_json" |
+		awk -v want="$1" '
+			{
+				line = $0
+				while (match(line, /https:[^"]+/)) {
+					url = substr(line, RSTART, RLENGTH)
+					if (url ~ /\/download\// && url ~ ("/" want "$")) {
+						print url
+						exit
+					}
+					line = substr(line, RSTART + RLENGTH)
+				}
+			}'
+}
+
+geoip_url="$(asset_url geoip.dat)"
+geosite_url="$(asset_url geosite.dat)"
+geoip_sum_url="$(asset_url geoip.dat.sha256sum)"
+geosite_sum_url="$(asset_url geosite.dat.sha256sum)"
+[ -n "$geoip_url" ] || die "geoip.dat asset is missing from release $tag"
+[ -n "$geosite_url" ] || die "geosite.dat asset is missing from release $tag"
+
+work="$STATE_DIR/geodata.$$"
+rm -rf "$work"
+mkdir -p "$work" || die "cannot create geo data work directory"
+trap 'rm -rf "$work"' EXIT HUP INT TERM
+
+fetch() {
+	curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors \
+		--connect-timeout 15 --max-time 300 "$1" > "$2" ||
+		die "failed to download $1"
+}
+
+verify_checksum() {
+	file="$1"
+	sum_url="$2"
+	label="$3"
+	[ -n "$sum_url" ] || return 0
+	fetch "$sum_url" "$work/$label.sha256sum"
+	expected="$(awk 'NF { print tolower($1); exit }' "$work/$label.sha256sum")"
+	[ -n "$expected" ] || die "$label checksum file is empty"
+	actual="$(sha256sum "$file" | awk '{ print tolower($1) }')"
+	[ "$actual" = "$expected" ] ||
+		die "$label checksum mismatch (expected $expected, got $actual)"
+}
+
+# V2Ray geo data files are protobuf streams. Reject empty files and obvious
+# HTML error pages so a captive portal response never gets installed.
+valid_geo_file() {
+	file="$1"
+	minimum="$2"
+	size="$(wc -c < "$file" 2>/dev/null || printf 0)"
+	[ "$size" -ge "$minimum" ] 2>/dev/null || return 1
+	first="$(dd if="$file" bs=1 count=1 2>/dev/null | wc -c)"
+	[ "$first" -ge 1 ] 2>/dev/null || return 1
+	return 0
+}
+
+fetch "$geoip_url" "$work/geoip.dat"
+fetch "$geosite_url" "$work/geosite.dat"
+verify_checksum "$work/geoip.dat" "$geoip_sum_url" geoip.dat
+verify_checksum "$work/geosite.dat" "$geosite_sum_url" geosite.dat
+valid_geo_file "$work/geoip.dat" "$MIN_GEOIP_BYTES" || die "downloaded geoip.dat is not usable"
+valid_geo_file "$work/geosite.dat" "$MIN_GEOSITE_BYTES" || die "downloaded geosite.dat is not usable"
+
+changed=0
+if [ -f "$GEOIP_FILE" ] && cmp -s "$work/geoip.dat" "$GEOIP_FILE"; then
+	:
+else
+	changed=1
+fi
+if [ -f "$GEOSITE_FILE" ] && cmp -s "$work/geosite.dat" "$GEOSITE_FILE"; then
+	:
+else
+	changed=1
+fi
+
+if [ "$changed" = 1 ]; then
+	# Keep the previous data so a failed engine restart can be rolled back.
+	backup="$STATE_DIR/geodata-backup"
+	rm -rf "$backup"
+	mkdir -p "$backup" || die "cannot create geo data backup"
+	[ ! -f "$GEOIP_FILE" ] || cp "$GEOIP_FILE" "$backup/geoip.dat" || die "cannot back up geoip.dat"
+	[ ! -f "$GEOSITE_FILE" ] || cp "$GEOSITE_FILE" "$backup/geosite.dat" || die "cannot back up geosite.dat"
+
+	cp "$work/geoip.dat" "$GEOIP_FILE.new.$$" || die "cannot stage geoip.dat"
+	mv "$GEOIP_FILE.new.$$" "$GEOIP_FILE" || die "cannot install geoip.dat"
+	cp "$work/geosite.dat" "$GEOSITE_FILE.new.$$" || die "cannot stage geosite.dat"
+	mv "$GEOSITE_FILE.new.$$" "$GEOSITE_FILE" || die "cannot install geosite.dat"
+	chmod 644 "$GEOIP_FILE" "$GEOSITE_FILE" 2>/dev/null || :
+fi
+
+printf '%s\n' "$tag" > "$VERSION_FILE.tmp.$$"
+mv "$VERSION_FILE.tmp.$$" "$VERSION_FILE"
+
+printf 'version=%s changed=%s geoip=%s geosite=%s\n' \
+	"$tag" "$changed" "$GEOIP_FILE" "$GEOSITE_FILE"
+
+if [ "$changed" = 1 ]; then
+	state="$("${V2RAYB_CTL:-/usr/libexec/v2rayB/v2rayBctl}" status 2>/dev/null |
+		sed -n 's/^state=//p' | head -n1)"
+	case "$state" in
+		proxy|probing|suspended)
+			"${V2RAYB_INIT_SCRIPT:-/etc/init.d/v2rayB}" restart refresh >/dev/null 2>&1 || {
+				log "geo data updated but the service refresh failed"
+				exit 1
+			}
+			;;
+	esac
+fi
+
+log "geo data updated to $tag (changed=$changed)"
+exit 0

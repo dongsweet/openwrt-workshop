@@ -218,6 +218,10 @@ const _zh = {
 	'CN IPv4 range': 'CN IPv4 范围',
 	'No matching CN range.': '没有匹配的 CN 范围。',
 	'Showing %s of %s entries.': '显示 %s / %s 条。',
+	'Data version': '数据版本',
+	'Installed': '安装时间',
+	'Not installed': '未安装',
+	'Data is downloaded directly from %s. The version is the upstream release tag; the installed time is when this router wrote the files.': '数据直接从 %s 下载。版本为上游发布标签，安装时间为本机写入文件的时间。',
 	'V2Ray / Xray shared geo data': 'V2Ray / Xray 共享地理数据',
 	'Consumers': '使用方',
 	'V2Ray + Xray': 'V2Ray + Xray',
@@ -2341,18 +2345,20 @@ return view.extend({
 				]),
 				E('div', { class: 'cbi-section' }, [
 					E('h3', {}, _('V2Ray / Xray shared geo data')),
-					table([ _('Dataset'), _('Consumers'), _('Package'), _('Size'), _('Updated') ], [
+					table([ _('Dataset'), _('Consumers'), _('Data version'), _('Size'), _('Installed') ], [
 						[
 							_('GeoIP database'), engineConsumers,
-							geoip.package_version || geoip.package || 'v2ray-geoip',
+							geoip.data_version || _('Not installed'),
 							formatDataSize(geoip.size), formatDataTime(geoip.updated_at)
 						],
 						[
 							_('GeoSite database'), engineConsumers,
-							geosite.package_version || geosite.package || 'v2ray-geosite',
+							geosite.data_version || _('Not installed'),
 							formatDataSize(geosite.size), formatDataTime(geosite.updated_at)
 						]
 					], _('No engine geo data available.')),
+					E('div', { class: 'cbi-value-description' },
+						_('Data is downloaded directly from %s. The version is the upstream release tag; the installed time is when this router wrote the files.').format(geoip.feed || 'Loyalsoldier/v2ray-rules-dat')),
 					E('div', { class: 'cbi-value-description' },
 						geoip.shared_with_xray && geosite.shared_with_xray
 							? _('V2Ray and Xray use the same geo data files on this system.')
