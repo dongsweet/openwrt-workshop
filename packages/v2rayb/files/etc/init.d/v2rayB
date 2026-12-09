@@ -550,10 +550,19 @@ start_watchdog() {
 	probe_port="$(dns_policy_value probe_port)"
 	is_uint "$probe_port" || return 1
 	mkdir -p "$PID_DIR" || return 1
+	watchdog_stamp="$RUNTIME/watchdog.stamp"
+	watchdog_mtime="$(date -r /usr/bin/v2rayB-watchdog +%s 2>/dev/null || printf 0)"
 	existing_pid="$(sed -n '1p' "$PID_DIR/watchdog.pid" 2>/dev/null || true)"
-	is_pid "$existing_pid" && kill -0 "$existing_pid" 2>/dev/null && return 0
+	if is_pid "$existing_pid" && kill -0 "$existing_pid" 2>/dev/null; then
+		# Keep a healthy supervisor, but never keep running a stale copy after
+		# the watchdog script itself has been replaced by a package upgrade.
+		[ "$(sed -n '1p' "$watchdog_stamp" 2>/dev/null || true)" = "$watchdog_mtime" ] && return 0
+		log "watchdog script changed; restarting the supervisor"
+		stop_pid watchdog || return 1
+	fi
 	HEALTH_PROBE_PORT="$probe_port" /usr/bin/v2rayB-watchdog >>"$RUNTIME/watchdog.log" 2>&1 &
 	printf '%s\n' "$!" > "$PID_DIR/watchdog.pid"
+	printf '%s\n' "$watchdog_mtime" > "$watchdog_stamp"
 }
 
 rollback_start() {
@@ -850,6 +859,12 @@ restart_proxy_service() {
 		release_lock
 		return 1
 	fi
+	start_watchdog || {
+		log "watchdog could not be started after engine restart; withdrawing traffic and DNS takeover"
+		suspend_service_locked || :
+		release_lock
+		return 1
+	}
 	"$CTL" set-setting proxy_mode proxy >/dev/null 2>&1 || {
 		"$CTL" set-state degraded >/dev/null 2>&1 || true
 		release_lock

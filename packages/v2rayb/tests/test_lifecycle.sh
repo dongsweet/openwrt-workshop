@@ -75,11 +75,15 @@ spawn_managed() {
 start_watchdog() {
 	[ "$("$CTL" get-setting watchdog_enabled 2>/dev/null || printf 0)" = 1 ] || return 0
 	[ "$(dns_policy_value probe_enabled)" = 1 ] || return 0
+	watchdog_stamp="$RUNTIME/watchdog.stamp"
+	watchdog_mtime="$(date -r /usr/bin/v2rayB-watchdog +%s 2>/dev/null || printf 0)"
 	existing_pid="$(sed -n '1p' "$PID_DIR/watchdog.pid" 2>/dev/null || true)"
 	if is_pid "$existing_pid" && kill -0 "$existing_pid" 2>/dev/null; then
-		return 0
+		[ "$(sed -n '1p' "$watchdog_stamp" 2>/dev/null || true)" = "$watchdog_mtime" ] && return 0
+		stop_pid watchdog || return 1
 	fi
 	spawn_managed watchdog
+	printf '%s\n' "$watchdog_mtime" > "$watchdog_stamp"
 }
 
 setup_case() {
@@ -496,6 +500,10 @@ mkdir -p "$RUNTIME/active"
 printf '%s\n' '{}' > "$RUNTIME/active/v2ray.json"
 printf '/example.cn/223.5.5.5\n' > "$DNS_BACKUP/server"
 printf '0\n' > "$DNS_BACKUP/noresolv"
+printf '%s\n' 'probe_enabled=1' 'probe_port=12346' > "$RUNTIME/dns-policy"
+spawn_managed watchdog
+old_watchdog_pid="$(cat "$PID_DIR/watchdog.pid")"
+printf '1\n' > "$RUNTIME/watchdog.stamp"
 LIFECYCLE_EVENT_LOG="$RUNTIME/events"
 DELETE_NFT_LOG="$RUNTIME/delete-nft.calls"
 export LIFECYCLE_EVENT_LOG DELETE_NFT_LOG
@@ -513,6 +521,8 @@ cmp -s "$LIFECYCLE_EVENT_LOG" "$RUNTIME/events.expected"
 [ ! -e "$RUNTIME/restore-dns.called" ]
 [ ! -e "$DELETE_NFT_LOG" ]
 [ ! -d "$LOCK_DIR" ]
+[ "$(cat "$PID_DIR/watchdog.pid")" != "$old_watchdog_pid" ]
+[ "$(sed -n '1p' "$RUNTIME/watchdog.stamp")" = "$(date -r /usr/bin/v2rayB-watchdog +%s 2>/dev/null || printf 0)" ]
 
 setup_case proxy-restart-failure
 TEST_MOSDNS_ENABLED=0
@@ -564,6 +574,7 @@ kill -0 "$(cat "$PID_DIR/watchdog.pid")"
 setup_case recover-preserves-engine
 spawn_managed v2ray
 spawn_managed watchdog
+printf '%s\n' "$(date -r /usr/bin/v2rayB-watchdog +%s 2>/dev/null || printf 0)" > "$RUNTIME/watchdog.stamp"
 engine_pid="$(cat "$PID_DIR/v2ray.pid")"
 watchdog_pid="$(cat "$PID_DIR/watchdog.pid")"
 mkdir -p "$RUNTIME/active"
@@ -661,6 +672,26 @@ setup_case watchdog-disabled
 printf 'watchdog-disabled-state\n' > "$RUNTIME/state"
 start_watchdog
 [ ! -e "$PID_DIR/watchdog.pid" ]
+
+setup_case watchdog-restarts-after-upgrade
+printf '%s\n' 'probe_enabled=1' 'probe_port=12346' > "$RUNTIME/dns-policy"
+spawn_managed watchdog
+old_pid="$(cat "$PID_DIR/watchdog.pid")"
+printf '1\n' > "$RUNTIME/watchdog.stamp"
+start_watchdog
+new_pid="$(cat "$PID_DIR/watchdog.pid")"
+[ "$new_pid" != "$old_pid" ]
+kill -0 "$new_pid"
+! kill -0 "$old_pid" 2>/dev/null
+[ "$(sed -n '1p' "$RUNTIME/watchdog.stamp")" = "$(date -r /usr/bin/v2rayB-watchdog +%s 2>/dev/null || printf 0)" ]
+
+setup_case watchdog-keeps-current
+printf '%s\n' 'probe_enabled=1' 'probe_port=12346' > "$RUNTIME/dns-policy"
+spawn_managed watchdog
+current_pid="$(cat "$PID_DIR/watchdog.pid")"
+printf '%s\n' "$(date -r /usr/bin/v2rayB-watchdog +%s 2>/dev/null || printf 0)" > "$RUNTIME/watchdog.stamp"
+start_watchdog
+[ "$(cat "$PID_DIR/watchdog.pid")" = "$current_pid" ]
 
 setup_case engine-selection
 TEST_ENGINE=v2ray
