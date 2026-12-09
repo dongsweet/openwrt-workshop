@@ -26,6 +26,8 @@ V2RAY_GROUP="${V2RAYB_V2RAY_GROUP:-nogroup}"
 V2RAY_BIN="${V2RAYB_V2RAY_BIN:-/usr/bin/v2ray}"
 XRAY_BIN="${V2RAYB_XRAY_BIN:-/usr/bin/xray}"
 HEALTH_PROBE_URL="${V2RAYB_HEALTH_PROBE_URL:-https://www.gstatic.com/generate_204}"
+START_PROBE_ATTEMPTS="${V2RAYB_START_PROBE_ATTEMPTS:-3}"
+START_PROBE_DELAY="${V2RAYB_START_PROBE_DELAY:-5}"
 LOCK_INHERITED=0
 
 log() {
@@ -440,6 +442,25 @@ proxy_connected() {
 		--connect-timeout 8 --max-time 15 "$HEALTH_PROBE_URL"
 }
 
+proxy_connected_retry() {
+	retry_port="$1"
+	retry_attempt=1
+	case "$START_PROBE_ATTEMPTS" in ''|*[!0-9]*|0) START_PROBE_ATTEMPTS=3 ;; esac
+	case "$START_PROBE_DELAY" in ''|*[!0-9]*) START_PROBE_DELAY=5 ;; esac
+	while [ "$retry_attempt" -le "$START_PROBE_ATTEMPTS" ]; do
+		if proxy_connected "$retry_port"; then
+			[ "$retry_attempt" -eq 1 ] ||
+				log "proxy connectivity probe succeeded on attempt $retry_attempt/$START_PROBE_ATTEMPTS"
+			return 0
+		fi
+		[ "$retry_attempt" -lt "$START_PROBE_ATTEMPTS" ] || return 1
+		log "proxy connectivity probe failed ($retry_attempt/$START_PROBE_ATTEMPTS); retrying in ${START_PROBE_DELAY}s"
+		retry_attempt=$((retry_attempt + 1))
+		sleep "$START_PROBE_DELAY"
+	done
+	return 1
+}
+
 selected_engine() {
 	_engine="$("$CTL" get-active-engine 2>/dev/null || printf v2ray)"
 	case "$_engine" in
@@ -508,6 +529,8 @@ start_watchdog() {
 	probe_port="$(dns_policy_value probe_port)"
 	is_uint "$probe_port" || return 1
 	mkdir -p "$PID_DIR" || return 1
+	existing_pid="$(sed -n '1p' "$PID_DIR/watchdog.pid" 2>/dev/null || true)"
+	is_pid "$existing_pid" && kill -0 "$existing_pid" 2>/dev/null && return 0
 	HEALTH_PROBE_PORT="$probe_port" /usr/bin/v2rayB-watchdog >>"$RUNTIME/watchdog.log" 2>&1 &
 	printf '%s\n' "$!" > "$PID_DIR/watchdog.pid"
 }
@@ -598,7 +621,7 @@ start_service() {
 	if [ "$probe_enabled" = 1 ]; then
 		is_uint "$probe_port" || { rollback_start; return 1; }
 		port_ready "$probe_port" || { rollback_start; return 1; }
-		proxy_connected "$probe_port" || {
+		proxy_connected_retry "$probe_port" || {
 			log "proxy connectivity probe failed; traffic and DNS were not imported"
 			rollback_start suspended
 			return 1
@@ -857,12 +880,13 @@ recover_service() {
 	if [ "$probe_enabled" = 1 ]; then
 		is_uint "$probe_port" || { recovery_rollback; return 1; }
 		port_ready "$probe_port" || { recovery_rollback; return 1; }
-		if ! proxy_connected "$probe_port"; then
+		if ! proxy_connected_retry "$probe_port"; then
 			recovery_rollback
 			return 1
 		fi
 	fi
 	refresh_takeover || { recovery_rollback; return 1; }
+	start_watchdog || { recovery_rollback; return 1; }
 	"$CTL" set-setting proxy_mode proxy >/dev/null 2>&1 || { recovery_rollback; return 1; }
 	"$CTL" set-state proxy >/dev/null 2>&1 || { recovery_rollback; return 1; }
 	clear_suspend_pending

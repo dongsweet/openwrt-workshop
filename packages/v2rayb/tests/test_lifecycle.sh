@@ -3,6 +3,8 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 export V2RAYB_PROFILE_JSON_READER="$ROOT/tests/profile-json-read"
+export V2RAYB_START_PROBE_ATTEMPTS=1
+export V2RAYB_START_PROBE_DELAY=0
 TEST_DIR=${TMPDIR:-/tmp}/v2rayB-lifecycle-test-$$
 mkdir -p "$TEST_DIR"
 trap 'rm -rf "$TEST_DIR"' EXIT HUP INT TERM
@@ -68,6 +70,16 @@ spawn_managed() {
 	mkdir -p "$PID_DIR"
 	sleep 60 &
 	printf '%s\n' "$!" > "$PID_DIR/$1.pid"
+}
+
+start_watchdog() {
+	[ "$("$CTL" get-setting watchdog_enabled 2>/dev/null || printf 0)" = 1 ] || return 0
+	[ "$(dns_policy_value probe_enabled)" = 1 ] || return 0
+	existing_pid="$(sed -n '1p' "$PID_DIR/watchdog.pid" 2>/dev/null || true)"
+	if is_pid "$existing_pid" && kill -0 "$existing_pid" 2>/dev/null; then
+		return 0
+	fi
+	spawn_managed watchdog
 }
 
 setup_case() {
@@ -464,6 +476,19 @@ cmp -s "$LIFECYCLE_EVENT_LOG" "$RUNTIME/events.expected"
 [ ! -e "$DELETE_NFT_LOG" ]
 [ ! -d "$LOCK_DIR" ]
 
+setup_case proxy-probe-retry
+(
+	START_PROBE_ATTEMPTS=3
+	START_PROBE_DELAY=0
+	retry_calls=0
+	proxy_connected() {
+		retry_calls=$((retry_calls + 1))
+		[ "$retry_calls" -ge 2 ]
+	}
+	proxy_connected_retry 12346
+	[ "$retry_calls" = 2 ]
+)
+
 setup_case proxy-restart-in-place
 TEST_MOSDNS_ENABLED=0
 export TEST_MOSDNS_ENABLED
@@ -519,6 +544,22 @@ printf 'suspended\n' > "$RUNTIME/state"
 )
 [ "$(sed -n '1p' "$RUNTIME/reload.calls")" = recover ]
 [ "$(sed -n '2p' "$RUNTIME/reload.calls")" = recover ]
+
+setup_case recover-restarts-boot-suspended-watchdog
+spawn_managed v2ray
+mkdir -p "$RUNTIME/active"
+printf '%s\n' '{}' > "$RUNTIME/active/v2ray.json"
+printf 'suspended\n' > "$RUNTIME/state"
+start_mosdns() { spawn_managed mosdns; }
+port_ready() { return 0; }
+proxy_connected() { return 0; }
+set_proxy_dns() { return 0; }
+prepare_engine_config_access() { return 0; }
+restart_engine() { :; }
+recover_service
+[ "$(sed -n '1p' "$RUNTIME/state")" = proxy ]
+[ -e "$PID_DIR/watchdog.pid" ]
+kill -0 "$(cat "$PID_DIR/watchdog.pid")"
 
 setup_case recover-preserves-engine
 spawn_managed v2ray
