@@ -383,6 +383,10 @@ def main():
     assert "method: 'logs'" in view_source
     assert "logs" in acl["read"]["ubus"]["luci.v2rayb"]
     assert "Logs" in view_source
+    assert "v2rayb-filter-tabs" in view_source
+    assert "selectLogComponent" in view_source
+    assert "data-log-component" in view_source
+    assert "field(_('Log component'), logComponent)" not in view_source
     assert "DNS Resolution Chain" in view_source
     assert "MosDNS Narrow Route" in view_source
     assert "nftables Direct Sets" in view_source

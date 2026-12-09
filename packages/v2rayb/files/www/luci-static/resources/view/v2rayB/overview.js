@@ -35,6 +35,8 @@ const _zh = {
 	'Nodes and profiles': '节点与配置',
 	'DNS and proxy': 'DNS 与代理',
 	'Diagnostics': '诊断',
+	'V2Ray / Xray': 'V2Ray / Xray',
+	'Log component': '日志组件',
 	'Logs': '日志',
 	'All components': '全部组件',
 	'v2rayB': 'v2rayB',
@@ -827,8 +829,7 @@ async function resumeApplyJob(jobId) {
 	}
 }
 
-function renderTabs(panes) {
-	const buttons = [], panels = [];
+function renderTabs(panes) {	const buttons = [], panels = [];
 	const ids = panes.map(pane => pane.id);
 	let initial = window.location.hash.replace(/^#/, '');
 	if (!ids.includes(initial))
@@ -2593,30 +2594,41 @@ return view.extend({
 				E('pre', { class: 'v2rayb-code' }, outputOf(data[0]) || _('No runtime status available.'))
 			])
 		];
-		const logComponent = E('select', { class: 'cbi-input-select' }, [
-			[ 'all', _('All components') ],
+		const logComponents = [
 			[ 'v2rayb', _('v2rayB') ],
 			[ 'watchdog', _('Watchdog') ],
-			[ 'v2ray', _('V2Ray') ],
+			[ 'v2ray', _('V2Ray / Xray') ],
 			[ 'mosdns', _('MosDNS') ],
 			[ 'dnsmasq', _('dnsmasq') ],
-			[ 'system', _('System log') ]
-		].map(item => E('option', { value: item[0] }, item[1])));
+			[ 'system', _('System log') ],
+			[ 'all', _('All components') ]
+		];
+		let activeLogComponent = 'v2rayb';
 		const logLines = E('select', { class: 'cbi-input-select' }, [ 50, 100, 200 ].map(value =>
 			E('option', { value: String(value) }, String(value))));
 		logLines.value = '100';
 		const logsOutput = E('pre', { class: 'v2rayb-code' }, _('Loading logs...'));
 		const logsUpdated = E('span', { class: 'v2rayb-help' }, '');
+		const logTabButtons = [];
 		const refreshLogsButton = E('button', {
 			class: 'cbi-button cbi-button-action',
 			type: 'button',
 			click: loadLogs
 		}, _('Refresh logs'));
+		function selectLogComponent(component) {
+			activeLogComponent = component;
+			logTabButtons.forEach(button => {
+				const active = button.dataset.logComponent === component;
+				button.classList.toggle('active', active);
+				button.setAttribute('aria-selected', active ? 'true' : 'false');
+			});
+			loadLogs();
+		}
 		async function loadLogs() {
 			refreshLogsButton.disabled = true;
 			logsOutput.textContent = _('Loading logs...');
 			try {
-				const result = await callLogs(logComponent.value, logLines.value);
+				const result = await callLogs(activeLogComponent, logLines.value);
 				if (!result || !result.success)
 					throw new Error(result && result.error || _('No log entries.'));
 				logsOutput.textContent = result.output || _('No log entries.');
@@ -2629,13 +2641,23 @@ return view.extend({
 				refreshLogsButton.disabled = false;
 			}
 		}
-		logComponent.addEventListener('change', loadLogs);
+		const logTabs = E('div', { class: 'v2rayb-filter-tabs', role: 'tablist' },
+			logComponents.map(item => {
+				const button = E('button', {
+					class: 'v2rayb-log-tab' + (item[0] === activeLogComponent ? ' active' : ''),
+					type: 'button', role: 'tab', 'data-log-component': item[0],
+					'aria-selected': item[0] === activeLogComponent ? 'true' : 'false',
+					click: () => selectLogComponent(item[0])
+				}, item[1]);
+				logTabButtons.push(button);
+				return button;
+			}));
 		logLines.addEventListener('change', loadLogs);
 		const logsPane = [
 			E('div', { class: 'cbi-section' }, [
 				E('h3', {}, _('Logs')),
+				logTabs,
 				E('div', { class: 'v2rayb-toolbar' }, [
-					field(_('Log component'), logComponent),
 					field(_('Lines'), logLines),
 					refreshLogsButton,
 					logsUpdated
