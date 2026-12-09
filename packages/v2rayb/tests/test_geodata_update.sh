@@ -97,8 +97,28 @@ grep -q 'GEOIP-PAYLOAD-V1' "$TEST_DIR/geo/geoip.dat"
 
 # The Xray asset directory must be recreated with relative links so a package
 # purge that removed /usr/share/xray cannot leave the engine without data.
+grep -q 'GEOIP-PAYLOAD-V1' "$TEST_DIR/geo/geoip.dat"
 [ -d "$TEST_DIR/xray" ]
 [ "$(readlink "$TEST_DIR/xray/geoip.dat")" = ../v2ray/geoip.dat ]
 [ "$(readlink "$TEST_DIR/xray/geosite.dat")" = ../v2ray/geosite.dat ]
+
+# With the release feed unreachable the bundled dataset must be installed so a
+# fresh router still has usable CN data.
+BUNDLE_DIR="$TEST_DIR/bundle"
+mkdir -p "$BUNDLE_DIR"
+printf '%s\n' 'BUNDLED-CN-PAYLOAD' > "$BUNDLE_DIR/geoip-cn.dat"
+printf '%s\n' '202612030025' > "$BUNDLE_DIR/geoip-cn.version"
+rm -f "$TEST_DIR/geo/geoip.dat" "$TEST_DIR/geo/geosite.dat" "$TEST_DIR/state/geodata-version"
+cat > "$TEST_DIR/bin/curl" <<'EOF'
+#!/bin/sh
+exit 7
+EOF
+chmod +x "$TEST_DIR/bin/curl"
+export V2RAYB_BUNDLED_GEOIP="$BUNDLE_DIR/geoip-cn.dat"
+export V2RAYB_BUNDLED_GEOIP_VERSION="$BUNDLE_DIR/geoip-cn.version"
+result="$("$updater")"
+printf '%s\n' "$result" | grep -q 'source=bundled'
+grep -q 'BUNDLED-CN-PAYLOAD' "$TEST_DIR/geo/geoip.dat"
+[ "$(cat "$TEST_DIR/state/geodata-version")" = 202612030025 ]
 
 echo "geo data update tests: ok"

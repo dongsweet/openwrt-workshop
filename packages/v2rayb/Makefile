@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=v2rayb
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=192
+PKG_RELEASE:=193
 PKG_MAINTAINER:=local
 PKG_LICENSE:=MIT
 PKGARCH:=all
@@ -46,6 +46,9 @@ define Package/v2rayb/install
 	$(INSTALL_BIN) ./files/usr/libexec/v2rayB/v2rayB-cn-ip-update $(1)/usr/libexec/v2rayB/
 	$(INSTALL_BIN) ./files/usr/libexec/v2rayB/v2rayB-apnic-convert $(1)/usr/libexec/v2rayB/
 	$(INSTALL_BIN) ./files/usr/libexec/v2rayB/v2rayB-geodata-update $(1)/usr/libexec/v2rayB/
+	$(INSTALL_DIR) $(1)/usr/share/v2rayB
+	$(INSTALL_DATA) ./files/usr/share/v2rayB/geoip-cn.dat $(1)/usr/share/v2rayB/
+	$(INSTALL_DATA) ./files/usr/share/v2rayB/geoip-cn.version $(1)/usr/share/v2rayB/
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) ./files/usr/bin/v2rayB-watchdog $(1)/usr/bin/
 	$(INSTALL_DIR) $(1)/etc/init.d
@@ -60,9 +63,20 @@ define Package/v2rayb/postinst
 	/etc/init.d/v2ray disable >/dev/null 2>&1 || true
 	/usr/libexec/v2rayB/v2rayBctl init-db >/dev/null 2>&1 || exit 1
 	/usr/libexec/v2rayB/v2rayB-cn-ip-update --install >/dev/null 2>&1 || true
-	# Geo data is no longer shipped by an apk package; make sure the engine
-	# asset directory and its Xray links exist even after a package purge.
-	mkdir -p /usr/share/v2ray /usr/share/xray
+	# Geo data is no longer shipped by an apk package. Seed the engine asset
+	# directory from the bundled CN dataset so a fresh install works offline.
+	mkdir -p /usr/share/v2ray /usr/share/xray /tmp/v2rayB
+	bundled=/usr/share/v2rayB/geoip-cn.dat
+	if [ -f "$$bundled" ]; then
+		if [ ! -s /usr/share/v2ray/geoip.dat ] ||
+		   [ "$$(wc -c < /usr/share/v2ray/geoip.dat)" -lt "$$(wc -c < "$$bundled")" ]; then
+			cp "$$bundled" /usr/share/v2ray/geoip.dat
+			chmod 644 /usr/share/v2ray/geoip.dat
+		fi
+		[ -s /usr/share/v2ray/geosite.dat ] || : > /usr/share/v2ray/geosite.dat
+		[ -s /tmp/v2rayB/geodata-version ] ||
+			cp /usr/share/v2rayB/geoip-cn.version /tmp/v2rayB/geodata-version 2>/dev/null || true
+	fi
 	[ -e /usr/share/xray/geoip.dat ] || ln -sf ../v2ray/geoip.dat /usr/share/xray/geoip.dat
 	[ -e /usr/share/xray/geosite.dat ] || ln -sf ../v2ray/geosite.dat /usr/share/xray/geosite.dat
 	service_enabled="$$(/usr/libexec/v2rayB/v2rayBctl status 2>/dev/null | sed -n 's/^service_enabled=//p' | head -n1)"

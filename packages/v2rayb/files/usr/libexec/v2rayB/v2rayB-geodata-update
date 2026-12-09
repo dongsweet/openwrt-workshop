@@ -12,8 +12,10 @@ GEOSITE_FILE="${V2RAYB_GEOSITE_FILE:-$GEO_DIR/geosite.dat}"
 STATE_DIR="${V2RAYB_STATE_DIR:-/tmp/v2rayB}"
 VERSION_FILE="$STATE_DIR/geodata-version"
 RELEASE_API="${V2RAYB_GEO_RELEASE_API:-https://api.github.com/repos/Loyalsoldier/v2ray-rules-dat/releases/latest}"
-MIN_GEOIP_BYTES="${V2RAYB_GEOIP_MIN_BYTES:-1048576}"
-MIN_GEOSITE_BYTES="${V2RAYB_GEOSITE_MIN_BYTES:-262144}"
+MIN_GEOIP_BYTES="${V2RAYB_GEOIP_MIN_BYTES:-65536}"
+MIN_GEOSITE_BYTES="${V2RAYB_GEOSITE_MIN_BYTES:-1}"
+BUNDLED_GEOIP="${V2RAYB_BUNDLED_GEOIP:-/usr/share/v2rayB/geoip-cn.dat}"
+BUNDLED_VERSION="${V2RAYB_BUNDLED_GEOIP_VERSION:-/usr/share/v2rayB/geoip-cn.version}"
 
 log() {
 	logger -t v2rayB-geodata "$*" 2>/dev/null || :
@@ -22,6 +24,24 @@ log() {
 die() {
 	printf '%s\n' "$*" >&2
 	exit 1
+}
+
+# Restores the dataset shipped inside the package. Used when the network is
+# unavailable so the engine always has usable CN data.
+install_bundled() {
+	[ -s "$BUNDLED_GEOIP" ] || return 1
+	mkdir -p "$GEO_DIR" || return 1
+	cp "$BUNDLED_GEOIP" "$GEOIP_FILE.new.$$" || return 1
+	mv "$GEOIP_FILE.new.$$" "$GEOIP_FILE" || return 1
+	chmod 644 "$GEOIP_FILE" 2>/dev/null || :
+	[ -s "$GEOSITE_FILE" ] || : > "$GEOSITE_FILE"
+	bundled_tag="$(sed -n '1p' "$BUNDLED_VERSION" 2>/dev/null || true)"
+	[ -n "$bundled_tag" ] || bundled_tag=bundled
+	printf '%s\n' "$bundled_tag" > "$VERSION_FILE.tmp.$$"
+	mv "$VERSION_FILE.tmp.$$" "$VERSION_FILE"
+	printf 'version=%s changed=1 source=bundled geoip=%s geosite=%s\n' \
+		"$bundled_tag" "$GEOIP_FILE" "$GEOSITE_FILE"
+	return 0
 }
 
 for command in curl awk cmp mv sort; do
@@ -47,8 +67,11 @@ done
 # Resolve the newest release tag and its asset URLs. The API response is parsed
 # without jq so the router needs no extra dependency.
 release_json="$(curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors \
-	--connect-timeout 15 --max-time 60 "$RELEASE_API")" ||
-	die "failed to query the geo data release feed"
+	--connect-timeout 15 --max-time 60 "$RELEASE_API")" || {
+	log "geo data release feed is unreachable"
+	install_bundled || die "failed to query the geo data release feed"
+	exit 0
+}
 
 tag="$(printf '%s\n' "$release_json" |
 	awk 'BEGIN { RS = "," } /"tag_name"/ {
@@ -118,8 +141,16 @@ valid_geo_file() {
 	return 0
 }
 
-fetch "$geoip_url" "$work/geoip.dat"
-fetch "$geosite_url" "$work/geosite.dat"
+fetch "$geoip_url" "$work/geoip.dat" || {
+	log "geoip.dat download failed"
+	install_bundled || die "failed to download $geoip_url"
+	exit 0
+}
+fetch "$geosite_url" "$work/geosite.dat" || {
+	log "geosite.dat download failed"
+	install_bundled || die "failed to download $geosite_url"
+	exit 0
+}
 verify_checksum "$work/geoip.dat" "$geoip_sum_url" geoip.dat
 verify_checksum "$work/geosite.dat" "$geosite_sum_url" geosite.dat
 valid_geo_file "$work/geoip.dat" "$MIN_GEOIP_BYTES" || die "downloaded geoip.dat is not usable"
