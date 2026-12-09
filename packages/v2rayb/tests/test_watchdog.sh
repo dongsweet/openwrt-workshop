@@ -77,6 +77,7 @@ export V2RAYB_WATCHDOG_INITIAL_DELAY=0
 export V2RAYB_WATCHDOG_PROBE_MIN=0
 export V2RAYB_WATCHDOG_PROBE_MAX=0
 export V2RAYB_WATCHDOG_MAX_CYCLES=6
+export V2RAYB_WATCHDOG_RECOVERY_COOLDOWN=0
 
 "$ROOT/files/usr/bin/v2rayB-watchdog"
 
@@ -106,9 +107,11 @@ export WATCHDOG_CURL_MODE="$TEST_DIR/recovery-curl-mode"
 export WATCHDOG_INIT_CALLS="$TEST_DIR/recovery-init.calls"
 export WATCHDOG_RECOVER_FAIL=1
 export V2RAYB_WATCHDOG_MAX_CYCLES=6
+export V2RAYB_WATCHDOG_RECOVERY_COOLDOWN=300
 "$ROOT/files/usr/bin/v2rayB-watchdog"
 [ "$(grep -c '^recover$' "$WATCHDOG_INIT_CALLS")" -eq 1 ]
 grep -q 'automatic recovery is waiting for its retry interval' "$WATCHDOG_TEST_LOG"
+export V2RAYB_WATCHDOG_RECOVERY_COOLDOWN=0
 
 # If fail-open cleanup enters degraded, the watchdog keeps probing and retries
 # the cleanup until the suspended state is complete.
@@ -131,6 +134,24 @@ grep -q 'fail-open cleanup remains incomplete; watchdog will probe and retry' "$
 grep -q 'fail-open suspension completed after retry' "$WATCHDOG_TEST_LOG"
 
 echo "watchdog tests: ok"
+
+# Recovery must not be blocked by the engine-restart backoff: a reachable node
+# has to be imported even when the engine was restarted moments ago.
+BACKOFF_RUNTIME="$TEST_DIR/backoff-runtime"
+mkdir -p "$BACKOFF_RUNTIME"
+printf 'probing\n' > "$BACKOFF_RUNTIME/state"
+printf '%s\n%s\n%s\n' "$(date +%s)" "$(date +%s)" 0 > "$BACKOFF_RUNTIME/watchdog.state"
+printf 'ok\n' > "$TEST_DIR/backoff-curl-mode"
+: > "$TEST_DIR/backoff-init.calls"
+export WATCHDOG_RUNTIME="$BACKOFF_RUNTIME"
+export V2RAYB_RUNTIME_DIR="$BACKOFF_RUNTIME"
+export WATCHDOG_CURL_MODE="$TEST_DIR/backoff-curl-mode"
+export WATCHDOG_INIT_CALLS="$TEST_DIR/backoff-init.calls"
+export V2RAYB_WATCHDOG_RECOVERY_COOLDOWN=0
+export V2RAYB_WATCHDOG_MAX_CYCLES=2
+"$ROOT/files/usr/bin/v2rayB-watchdog"
+grep -q '^recover$' "$TEST_DIR/backoff-init.calls"
+[ "$(sed -n '1p' "$BACKOFF_RUNTIME/state")" = proxy ]
 
 # A boot-time probing state must be treated like suspended: keep probing and
 # import takeover as soon as the node becomes reachable.

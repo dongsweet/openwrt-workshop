@@ -11,6 +11,7 @@ PROBE_MIN="${V2RAYB_WATCHDOG_PROBE_MIN:-10}"
 PROBE_MAX="${V2RAYB_WATCHDOG_PROBE_MAX:-30}"
 MAX_CYCLES="${V2RAYB_WATCHDOG_MAX_CYCLES:-0}"
 RESTART_BACKOFF="${V2RAYB_WATCHDOG_RESTART_BACKOFF:-300}"
+RECOVERY_COOLDOWN="${V2RAYB_WATCHDOG_RECOVERY_COOLDOWN:-30}"
 STATE_FILE="$RUNTIME/watchdog.state"
 HEALTH_PROBE_PORT="${V2RAYB_HEALTH_PROBE_PORT:-12346}"
 HEALTH_PROBE_URL="${V2RAYB_HEALTH_PROBE_URL:-https://www.gstatic.com/generate_204}"
@@ -19,8 +20,10 @@ cycles=0
 recovery_reported=0
 last_restart="$(sed -n '1p' "$STATE_FILE" 2>/dev/null || printf 0)"
 last_engine_restart="$(sed -n '2p' "$STATE_FILE" 2>/dev/null || printf 0)"
+last_recovery="$(sed -n '3p' "$STATE_FILE" 2>/dev/null || printf 0)"
 case "$last_engine_restart" in ''|*[!0-9]*) last_engine_restart=0 ;; esac
 case "$last_restart" in ''|*[!0-9]*) last_restart=0 ;; esac
+case "$last_recovery" in ''|*[!0-9]*) last_recovery=0 ;; esac
 
 log() {
 	logger -t "$TAG" "$*"
@@ -28,7 +31,7 @@ log() {
 
 save_restart_times() {
 	state_tmp="$STATE_FILE.tmp.$$"
-	printf '%s\n%s\n' "$last_restart" "$last_engine_restart" > "$state_tmp"
+	printf '%s\n%s\n%s\n' "$last_restart" "$last_engine_restart" "$last_recovery" > "$state_tmp"
 	mv "$state_tmp" "$STATE_FILE"
 }
 
@@ -94,9 +97,9 @@ while :; do
 		if [ "$state" = suspended ] || [ "$state" = probing ]; then
 			auto_recover="$("$CTL" get-setting watchdog_auto_recover 2>/dev/null || printf 0)"
 			if [ "$auto_recover" = 1 ]; then
-				if [ "$((now - last_engine_restart))" -ge "$RESTART_BACKOFF" ]; then
-					log "proxy connectivity recovered; attempting throttled automatic recovery"
-					last_engine_restart="$now"
+				if [ "$((now - last_recovery))" -ge "$RECOVERY_COOLDOWN" ]; then
+					log "proxy connectivity recovered; attempting automatic recovery"
+					last_recovery="$now"
 					save_restart_times
 					if "$INIT_SCRIPT" recover; then
 						log "automatic recovery completed"
