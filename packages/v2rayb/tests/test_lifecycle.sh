@@ -598,7 +598,7 @@ if recover_service; then
 	echo "failed automatic recovery unexpectedly restored imports" >&2
 	exit 1
 fi
-[ "$(sed -n '1p' "$RUNTIME/state")" = suspended ]
+[ "$(sed -n '1p' "$RUNTIME/state")" = probing ]
 [ -e "$RUNTIME/restart-engine.called" ]
 kill -0 "$engine_pid"
 kill -0 "$watchdog_pid"
@@ -701,13 +701,38 @@ APPLY_NFT_LOG="$RUNTIME/apply-nft.called"
 export TEST_PROBE_ENABLED APPLY_NFT_LOG
 printf 'normal\n' > "$RUNTIME/state"
 rm -rf "$DNS_BACKUP"
-if start_service; then
-	echo "failed connectivity probe unexpectedly imported traffic" >&2
-	exit 1
-fi
-[ "$(sed -n '1p' "$RUNTIME/state")" = suspended ]
-[ -e "$RUNTIME/proxy-connected" ]
+(
+	probe_until_ready() { printf 'probe-loop\n' > "$RUNTIME/probe-loop.started"; }
+	start_watchdog() { spawn_managed watchdog; }
+	start_service
+)
+[ "$(sed -n '1p' "$RUNTIME/state")" = probing ]
 [ ! -e "$APPLY_NFT_LOG" ]
+[ -e "$RUNTIME/probe-loop.started" ]
+[ -e "$PID_DIR/watchdog.pid" ]
+
+setup_case probe-loop-imports-after-success
+printf 'probing\n' > "$RUNTIME/state"
+probe_calls=0
+proxy_connected() {
+	probe_calls=$((probe_calls + 1))
+	[ "$probe_calls" -ge 2 ]
+}
+recover_service() { printf 'recovered\n' > "$RUNTIME/recovered"; }
+START_PROBE_DELAY=0
+probe_until_ready 12346
+[ -e "$RUNTIME/recovered" ]
+[ "$probe_calls" -ge 2 ]
+
+setup_case probe-loop-stops-when-state-changes
+printf 'probing\n' > "$RUNTIME/state"
+proxy_connected() {
+	printf 'normal\n' > "$RUNTIME/state"
+	return 1
+}
+START_PROBE_DELAY=0
+probe_until_ready 12346
+[ "$(sed -n '1p' "$RUNTIME/state")" = normal ]
 
 if grep -q '"$CTL" test-dns' "$ROOT/files/etc/init.d/v2rayB"; then
 	echo "external DNS probe must not gate service startup" >&2

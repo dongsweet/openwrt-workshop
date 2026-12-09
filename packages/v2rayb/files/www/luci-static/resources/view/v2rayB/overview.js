@@ -378,6 +378,8 @@ const _zh = {
 	'Skip certificate verification.': '跳过证书验证。',
 	'SNI / server name': 'SNI / 服务器名称',
 	'Starting': '启动中',
+	'Probing': '探测中',
+	'Proxy engine is running and probing connectivity. Traffic and DNS takeover is imported automatically once the node becomes reachable.': '代理引擎已运行，正在探测连通性。节点恢复可达后会自动接管流量和 DNS。',
 	'Static set': '静态集合',
 	'Stopping': '停止中',
 	'Stored node settings could not be decoded.': '无法解析已保存的节点设置。',
@@ -644,8 +646,8 @@ function field(label, control, help) {
 function statusBadge(state) {
 	let cls = 'v2rayb-status-off';
 	if (state === 'proxy') cls = 'v2rayb-status-ok';
-	else if (state === 'starting' || state === 'stopping' || state === 'degraded' || state === 'suspended') cls = 'v2rayb-status-warn';
-	const labels = { normal: _('Normal mode'), starting: _('Starting'), proxy: _('Proxy mode'), stopping: _('Stopping'), degraded: _('Degraded'), suspended: _('Suspended') };
+	else if (state === 'starting' || state === 'probing' || state === 'stopping' || state === 'degraded' || state === 'suspended') cls = 'v2rayb-status-warn';
+	const labels = { normal: _('Normal mode'), starting: _('Starting'), probing: _('Probing'), proxy: _('Proxy mode'), stopping: _('Stopping'), degraded: _('Degraded'), suspended: _('Suspended') };
 	return E('span', { class: 'v2rayb-status ' + cls }, labels[state] || state || _('Unknown'));
 }
 
@@ -1649,7 +1651,11 @@ return view.extend({
 				card(_('Service'), statusBadge(state)),
 				activeProfileCard,
 				nodesCard,
-				card(_('DNS path'), state === 'proxy' ? _('V2Ray + MosDNS') : _('WAN / normal mode'))
+				card(_('DNS path'), state === 'proxy' ? _('V2Ray + MosDNS') : _('WAN / normal mode')),
+				state === 'probing'
+					? E('p', { class: 'cbi-value-description' },
+						_('Proxy engine is running and probing connectivity. Traffic and DNS takeover is imported automatically once the node becomes reachable.'))
+					: ''
 			]),
 			E('div', { class: 'cbi-section' }, [
 				E('h3', {}, _('Service Control')),

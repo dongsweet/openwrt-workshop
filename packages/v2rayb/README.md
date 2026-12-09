@@ -185,14 +185,25 @@ binary selected by the active profile.
 ## Watchdog and Probe
 
 The profile's **Verify proxy connectivity** switch controls the loopback SOCKS
-health-probe inbound, its port, and the startup connectivity check. The global
-**Enable watchdog** switch controls continuous monitoring after startup.
+health-probe inbound and its port. The global **Enable watchdog** switch
+controls continuous monitoring.
+
+Service startup only requires that v2rayB can begin probing: the configuration
+renders and validates, the selected engine binary starts, the loopback ports
+are listening, and the watchdog is running. Node reachability is not a startup
+condition. A service that cannot probe still fails and rolls back.
 
 | Profile probe | Global watchdog | Behavior |
 | --- | --- | --- |
-| Off | Either value | No health inbound or startup check; traffic and DNS are imported immediately. The watchdog is not started. |
-| On | Off | The startup check runs, but there is no continuous watchdog. |
-| On | On | The startup check runs and continuous monitoring starts after a 60 second delay. |
+| Off | Either value | No health inbound; traffic and DNS are imported immediately. The watchdog is not started. |
+| On | Off | The engine starts in `probing`; traffic is imported once the first probe succeeds, then no continuous monitoring runs. |
+| On | On | The engine starts in `probing`; traffic is imported once the first probe succeeds, then continuous monitoring runs. |
+
+While `probing`, v2rayB owns no traffic: dnsmasq keeps its baseline
+configuration and the v2rayB nftables table is absent. A background probe loop
+retries until the node is reachable and then imports takeover. OpenWrt reports
+the service as running throughout, so a temporarily unreachable node never
+looks like a boot failure.
 
 The watchdog probes every 10 to 30 seconds. Three consecutive failures move the
 service to `suspended`: the original dnsmasq configuration is restored, the
@@ -211,9 +222,10 @@ the startup connectivity check and restores nftables and DNS imports. A failed
 attempt remains safely suspended. With automatic recovery disabled, watchdog
 continues monitoring but does not re-import traffic or DNS.
 
-A plain `/etc/init.d/v2rayB start` keeps a suspended service suspended. On Apply,
-switching to a different profile performs a full restart so the new engine and
-node configuration are loaded. Retrying the same profile uses resume/recovery.
+A plain `/etc/init.d/v2rayB start` keeps a suspended service suspended and
+keeps a probing service probing. On Apply, switching to a different profile
+performs a full restart so the new engine and node configuration are loaded.
+Retrying the same profile uses resume/recovery.
 `restart` and `reload` always use a full stop/start cycle. The LuCI restart
 action and an explicit `resume` are also available.
 

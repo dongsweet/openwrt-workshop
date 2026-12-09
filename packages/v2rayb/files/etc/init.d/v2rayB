@@ -461,6 +461,27 @@ proxy_connected_retry() {
 	return 1
 }
 
+# Long-running probe loop used while v2rayB owns no traffic. It keeps the
+# engine and watchdog alive and imports traffic only after a successful probe.
+probe_until_ready() {
+	probe_wait_port="$1"
+	case "$START_PROBE_DELAY" in ''|*[!0-9]*) START_PROBE_DELAY=5 ;; esac
+	while :; do
+		sleep "$START_PROBE_DELAY"
+		state="$("$CTL" status 2>/dev/null | sed -n 's/^state=//p' | head -n1)"
+		case "$state" in
+			probing|suspended) ;;
+			*) return 0 ;;
+		esac
+		[ "$("$CTL" get-setting service_enabled 2>/dev/null)" = 1 ] || return 0
+		proxy_connected "$probe_wait_port" || continue
+		if recover_service; then
+			log "proxy connectivity recovered; traffic and DNS imports restored"
+			return 0
+		fi
+	done
+}
+
 selected_engine() {
 	_engine="$("$CTL" get-active-engine 2>/dev/null || printf v2ray)"
 	case "$_engine" in
@@ -591,7 +612,7 @@ start_service() {
 		return 0
 	fi
 	current_state="$("$CTL" status 2>/dev/null | sed -n 's/^state=//p' | head -n1)"
-	if [ "$current_state" = proxy ] && managed_processes_alive; then
+	if { [ "$current_state" = proxy ] || [ "$current_state" = probing ]; } && managed_processes_alive; then
 		release_lock
 		return 0
 	fi
@@ -621,26 +642,18 @@ start_service() {
 	if [ "$probe_enabled" = 1 ]; then
 		is_uint "$probe_port" || { rollback_start; return 1; }
 		port_ready "$probe_port" || { rollback_start; return 1; }
-		proxy_connected_retry "$probe_port" || {
-			log "proxy connectivity probe failed; traffic and DNS were not imported"
-			rollback_start suspended
-			return 1
-		}
-	else
-		log "connectivity probe disabled; importing traffic and DNS without verification"
 	fi
-	"$CTL" apply-nft || { rollback_start; return 1; }
-	if [ "$(dns_policy_value mosdns_enabled)" = 1 ]; then
-		start_mosdns
-		port_ready 5354 || { rollback_start; return 1; }
-	fi
-	set_proxy_dns || { rollback_start; return 1; }
 	start_watchdog || { rollback_start; return 1; }
-	"$CTL" set-setting proxy_mode proxy >/dev/null 2>&1 || { rollback_start; return 1; }
-	"$CTL" set-state proxy >/dev/null 2>&1 || { rollback_start; return 1; }
+	"$CTL" set-setting proxy_mode normal >/dev/null 2>&1 || { rollback_start; return 1; }
+	"$CTL" set-state probing >/dev/null 2>&1 || { rollback_start; return 1; }
 	clear_suspend_pending
-	log "proxy mode started"
+	log "proxy engine started; probing connectivity before importing traffic and DNS"
 	release_lock
+	if [ "$probe_enabled" = 1 ]; then
+		probe_until_ready "$probe_port" >>"$RUNTIME/probe.log" 2>&1 &
+		return 0
+	fi
+	recover_service
 }
 
 stop_service() {
@@ -785,7 +798,7 @@ restart_proxy_service() {
 	acquire_lock || return 1
 	current_state="$("$CTL" status 2>/dev/null | sed -n 's/^state=//p' | head -n1)"
 	case "$current_state" in
-		suspended)
+		suspended|probing)
 			release_lock
 			recover_service
 			return $?
@@ -863,7 +876,10 @@ recover_service() {
 		return 0
 	fi
 	current_state="$("$CTL" status 2>/dev/null | sed -n 's/^state=//p' | head -n1)"
-	[ "$current_state" = suspended ] || { release_lock; return 1; }
+	case "$current_state" in
+		suspended|probing) ;;
+		*) release_lock; return 1 ;;
+	esac
 	"$CTL" render-all || { release_lock; return 1; }
 	prepare_engine_config_access || { release_lock; return 1; }
 	"$CTL" test-v2ray >/dev/null 2>&1 || { release_lock; return 1; }
@@ -880,8 +896,10 @@ recover_service() {
 	if [ "$probe_enabled" = 1 ]; then
 		is_uint "$probe_port" || { recovery_rollback; return 1; }
 		port_ready "$probe_port" || { recovery_rollback; return 1; }
-		if ! proxy_connected_retry "$probe_port"; then
-			recovery_rollback
+		if ! proxy_connected "$probe_port"; then
+			"$CTL" set-state probing >/dev/null 2>&1 || true
+			release_lock
+			log "proxy is still unreachable; takeover remains withdrawn and probing continues"
 			return 1
 		fi
 	fi
@@ -901,7 +919,7 @@ resume_service() {
 		return 0
 	fi
 	current_state="$("$CTL" status 2>/dev/null | sed -n 's/^state=//p' | head -n1)"
-	if [ "$current_state" = suspended ]; then
+	if [ "$current_state" = suspended ] || [ "$current_state" = probing ]; then
 		release_lock
 		recover_service
 		return

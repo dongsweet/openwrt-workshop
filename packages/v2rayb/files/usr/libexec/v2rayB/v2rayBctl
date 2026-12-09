@@ -645,7 +645,7 @@ ensure_db() {
 
 set_state() {
 	case "$1" in
-		normal|starting|proxy|stopping|degraded|suspended) ;;
+		normal|starting|probing|proxy|stopping|degraded|suspended) ;;
 		*) die "invalid runtime state: $1" ;;
 	esac
 	mkdir -p "$STATE_DIR"
@@ -1317,7 +1317,7 @@ apply_job_fail_and_rollback() {
 	apply_job_restore_refresh=0
 	case "$apply_job_before_state" in
 		proxy) apply_job_restore_action=restart; apply_job_restore_refresh=1 ;;
-		suspended) apply_job_restore_action=suspend ;;
+		suspended|probing) apply_job_restore_action=suspend ;;
 		*) apply_job_restore_action=stop ;;
 	esac
 	if [ "${apply_job_restore_refresh:-0}" = 1 ]; then
@@ -2919,7 +2919,7 @@ Usage:
   v2rayBctl status
   v2rayBctl get-setting KEY
   v2rayBctl set-setting KEY VALUE
-  v2rayBctl set-state normal|starting|proxy|stopping|degraded|suspended
+  v2rayBctl set-state normal|starting|probing|proxy|stopping|degraded|suspended
   v2rayBctl add-source manual|subscription|imported NAME [URL] [FORMAT] [IPV4_ONLY]
   v2rayBctl list-sources
   v2rayBctl update-subscription SOURCE_ID

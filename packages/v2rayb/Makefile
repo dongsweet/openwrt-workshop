@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=v2rayb
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=183
+PKG_RELEASE:=184
 PKG_MAINTAINER:=local
 PKG_LICENSE:=MIT
 PKGARCH:=all
@@ -64,16 +64,16 @@ define Package/v2rayb/postinst
 		/etc/init.d/v2rayB enable >/dev/null 2>&1 || exit 1
 		before_state="$$(/usr/libexec/v2rayB/v2rayBctl status 2>/dev/null | sed -n 's/^state=//p' | head -n1)"
 		case "$$before_state" in
-			proxy) /etc/init.d/v2rayB restart >/dev/null 2>&1 || exit 1 ;;
+			proxy|probing) /etc/init.d/v2rayB restart >/dev/null 2>&1 || exit 1 ;;
 			suspended) ;;
 			*) /etc/init.d/v2rayB start >/dev/null 2>&1 ;;
 		esac
 		start_status=$$?
 		state="$$(/usr/libexec/v2rayB/v2rayBctl status 2>/dev/null | sed -n 's/^state=//p' | head -n1)"
-		if [ "$$start_status" != 0 ] && [ "$$state" != suspended ]; then
+		if [ "$$start_status" != 0 ] && [ "$$state" != suspended ] && [ "$$state" != probing ]; then
 			exit 1
 		fi
-		if [ "$$state" = suspended ]; then
+		if [ "$$state" = suspended ] || [ "$$state" = probing ]; then
 			logger -t v2rayB "upgrade completed; proxy unavailable, traffic and DNS imports suspended"
 		fi
 	else

@@ -87,8 +87,8 @@ grep -q 'proxy connectivity probe failed (1/3)' "$WATCHDOG_TEST_LOG"
 grep -q 'proxy connectivity probe failed (3/3)' "$WATCHDOG_TEST_LOG"
 grep -q 'withdrawing traffic and DNS imports' "$WATCHDOG_TEST_LOG"
 grep -q 'traffic withdrawn; watchdog remains active' "$WATCHDOG_TEST_LOG"
-grep -q 'suspended proxy is still unreachable; restarting the selected engine after the retry interval' "$WATCHDOG_TEST_LOG"
-grep -q 'suspended engine restarted; takeover restored after successful probe' "$WATCHDOG_TEST_LOG"
+grep -q 'proxy is still unreachable; restarting the selected engine after the retry interval' "$WATCHDOG_TEST_LOG"
+grep -q 'engine restarted; takeover restored after successful probe' "$WATCHDOG_TEST_LOG"
 grep -qx restart "$WATCHDOG_RESTART_MARKER"
 ! grep -Eq '^(start|restart|resume)$' "$WATCHDOG_INIT_CALLS"
 [ ! -e "$RUNTIME/suspend-pending" ]
@@ -131,3 +131,21 @@ grep -q 'fail-open cleanup remains incomplete; watchdog will probe and retry' "$
 grep -q 'fail-open suspension completed after retry' "$WATCHDOG_TEST_LOG"
 
 echo "watchdog tests: ok"
+
+# A boot-time probing state must be treated like suspended: keep probing and
+# import takeover as soon as the node becomes reachable.
+PROBING_RUNTIME="$TEST_DIR/probing-runtime"
+mkdir -p "$PROBING_RUNTIME"
+printf 'probing\n' > "$PROBING_RUNTIME/state"
+printf 'fail\n' > "$TEST_DIR/probing-curl-mode"
+: > "$TEST_DIR/probing-init.calls"
+export WATCHDOG_RUNTIME="$PROBING_RUNTIME"
+export V2RAYB_RUNTIME_DIR="$PROBING_RUNTIME"
+export WATCHDOG_CURL_MODE="$TEST_DIR/probing-curl-mode"
+export WATCHDOG_INIT_CALLS="$TEST_DIR/probing-init.calls"
+export WATCHDOG_RECOVER_FAIL=0
+export V2RAYB_WATCHDOG_MAX_CYCLES=4
+"$ROOT/files/usr/bin/v2rayB-watchdog"
+[ "$(sed -n '1p' "$PROBING_RUNTIME/state")" = proxy ]
+grep -q '^recover$' "$TEST_DIR/probing-init.calls"
+! grep -q '^suspend$' "$TEST_DIR/probing-init.calls"

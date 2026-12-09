@@ -190,17 +190,18 @@ def main():
     assert "port_ready \"$probe_port\"" in init_source
     assert "proxy_connected \"$probe_port\"" in init_source
     assert "dns_policy_value probe_enabled" in init_source
-    assert "traffic and DNS were not imported" in init_source
-    assert "rollback_start suspended" in init_source
+    assert "probing connectivity before importing traffic and DNS" in init_source
+    assert "probe_until_ready" in init_source
+    assert '"$CTL" set-state probing' in init_source
     assert "suspend_service()" in init_source
     assert '"$CTL" set-state suspended' in init_source
-    assert "normal|starting|proxy|stopping|degraded|suspended" in ctl_source
+    assert "normal|starting|probing|proxy|stopping|degraded|suspended" in ctl_source
     makefile_source = (ROOT / "Makefile").read_text(encoding="utf-8")
     assert 'state="$$(/usr/libexec/v2rayB/v2rayBctl status' in makefile_source
-    assert 'if [ "$$start_status" != 0 ] && [ "$$state" != suspended ]; then' in makefile_source
-    assert 'proxy) /etc/init.d/v2rayB restart' in makefile_source
+    assert 'if [ "$$start_status" != 0 ] && [ "$$state" != suspended ] && [ "$$state" != probing ]; then' in makefile_source
+    assert 'proxy|probing) /etc/init.d/v2rayB restart' in makefile_source
     assert 'suspended) ;;' in makefile_source
-    assert 'if [ "$$state" = suspended ]; then' in makefile_source
+    assert 'if [ "$$state" = suspended ] || [ "$$state" = probing ]; then' in makefile_source
     assert "proxy unavailable, traffic and DNS imports suspended" in makefile_source
     assert "apply_job_restore_action=suspend" in ctl_source
     assert "apply_job_action=restart" in ctl_source

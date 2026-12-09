@@ -53,7 +53,7 @@ while :; do
 	cycles=$((cycles + 1))
 	state="$(sed -n '1p' "$RUNTIME/state" 2>/dev/null)"
 	if [ -e "$SUSPEND_PENDING_FILE" ]; then
-		if [ "$state" = normal ] || [ "$state" = suspended ]; then
+		if [ "$state" = normal ] || [ "$state" = suspended ] || [ "$state" = probing ]; then
 			rm -f "$SUSPEND_PENDING_FILE"
 		else
 			if probe_proxy; then
@@ -80,7 +80,7 @@ while :; do
 		fi
 	fi
 	case "$state" in
-		proxy|suspended) ;;
+		proxy|suspended|probing) ;;
 		*)
 			failures=0
 			recovery_reported=0
@@ -91,7 +91,7 @@ while :; do
 	now="$(date +%s)"
 
 	if probe_proxy; then
-		if [ "$state" = suspended ]; then
+		if [ "$state" = suspended ] || [ "$state" = probing ]; then
 			auto_recover="$("$CTL" get-setting watchdog_auto_recover 2>/dev/null || printf 0)"
 			if [ "$auto_recover" = 1 ]; then
 				if [ "$((now - last_engine_restart))" -ge "$RESTART_BACKOFF" ]; then
@@ -131,18 +131,18 @@ while :; do
 		continue
 	}
 
-	if [ "$state" = suspended ]; then
+	if [ "$state" = suspended ] || [ "$state" = probing ]; then
 		restart_engine="$("$CTL" get-setting watchdog_restart_engine 2>/dev/null || printf 0)"
 		if [ "$restart_engine" = 1 ] && [ "$((now - last_engine_restart))" -ge "$RESTART_BACKOFF" ]; then
-			log "suspended proxy is still unreachable; restarting the selected engine after the retry interval"
+			log "proxy is still unreachable; restarting the selected engine after the retry interval"
 			last_engine_restart="$now"
 			save_restart_times
 			if "$INIT_SCRIPT" recover; then
-				log "suspended engine restarted; takeover restored after successful probe"
+				log "engine restarted; takeover restored after successful probe"
 				failures=0
 				recovery_reported=0
 			else
-				log "suspended engine restart did not restore connectivity; retry is throttled"
+				log "engine restart did not restore connectivity; retry is throttled"
 				failures="$FAIL_LIMIT"
 			fi
 		fi
