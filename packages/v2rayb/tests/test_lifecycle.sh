@@ -744,12 +744,18 @@ rm -rf "$DNS_BACKUP"
 
 setup_case probe-loop-imports-after-success
 printf 'probing\n' > "$RUNTIME/state"
+printf '%s\n' 'probe_enabled=1' 'probe_port=12346' 'mosdns_enabled=0' \
+	'dnsmasq_default=127.0.0.1#5353' 'direct_dns=223.5.5.5:53' \
+	'direct_dns_upstreams=223.5.5.5:53' 'bootstrap_domain=bootstrap.example.com' \
+	'use_v2ray_dns=1' 'mosdns_domains=' 'mosdns_listen=127.0.0.1#5354' \
+	'v2ray_dns_listen=127.0.0.1#5353' 'transparent_proxy_port=12345' \
+	'subscription_domains=' 'node_endpoint_domains=' 'force_proxy_domains=' > "$RUNTIME/dns-policy"
 probe_calls=0
 proxy_connected() {
 	probe_calls=$((probe_calls + 1))
 	[ "$probe_calls" -ge 2 ]
 }
-recover_service() { printf 'recovered\n' > "$RUNTIME/recovered"; }
+activate_takeover() { printf 'recovered\n' > "$RUNTIME/recovered"; }
 START_PROBE_DELAY=0
 probe_until_ready 12346
 [ -e "$RUNTIME/recovered" ]

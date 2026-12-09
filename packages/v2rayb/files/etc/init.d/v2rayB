@@ -461,6 +461,25 @@ proxy_connected_retry() {
 	return 1
 }
 
+# Imports traffic and DNS takeover for a service that is already running and
+# has just passed its connectivity probe. Unlike recover_service it does not
+# restart the engine or re-apply the bootstrap DNS rules, which the caller has
+# already done.
+activate_takeover() {
+	probe_port="$1"
+	"$CTL" apply-nft || return 1
+	if [ "$(dns_policy_value mosdns_enabled)" = 1 ]; then
+		start_mosdns || return 1
+		port_ready 5354 || return 1
+	fi
+	set_proxy_dns || return 1
+	start_watchdog || return 1
+	"$CTL" set-setting proxy_mode proxy >/dev/null 2>&1 || return 1
+	"$CTL" set-state proxy >/dev/null 2>&1 || return 1
+	clear_suspend_pending
+	return 0
+}
+
 # Long-running probe loop used while v2rayB owns no traffic. It keeps the
 # engine and watchdog alive and imports traffic only after a successful probe.
 probe_until_ready() {
@@ -475,10 +494,22 @@ probe_until_ready() {
 		esac
 		[ "$("$CTL" get-setting service_enabled 2>/dev/null)" = 1 ] || return 0
 		proxy_connected "$probe_wait_port" || continue
-		if recover_service; then
+		acquire_lock || continue
+		state="$("$CTL" status 2>/dev/null | sed -n 's/^state=//p' | head -n1)"
+		case "$state" in
+			probing|suspended) ;;
+			*)
+				release_lock
+				return 0
+				;;
+		esac
+		if activate_takeover "$probe_wait_port"; then
+			release_lock
 			log "proxy connectivity recovered; traffic and DNS imports restored"
 			return 0
 		fi
+		release_lock
+		log "takeover import failed; probing continues"
 	done
 }
 
@@ -643,11 +674,18 @@ start_service() {
 	capture_dnsmasq_baseline || { rollback_start; return 1; }
 	load_dns_policy || { rollback_start; return 1; }
 	set_bootstrap_dns || { rollback_start; return 1; }
-	dnsmasq_restart_config || { rollback_start; return 1; }
-	start_engine
-	port_ready 5353 || { rollback_start; return 1; }
 	probe_enabled="$(dns_policy_value probe_enabled)"
 	probe_port="$(dns_policy_value probe_port)"
+	# While probing, dnsmasq still uses the direct upstream, so node hostnames
+	# already resolve without the bootstrap rules. Defer the dnsmasq restart to
+	# the takeover step instead of paying for it twice.
+	if [ "$probe_enabled" = 1 ] && [ "$(cat "$DNS_BACKUP/stale" 2>/dev/null || printf 0)" != 1 ]; then
+		:
+	else
+		dnsmasq_restart_config || { rollback_start; return 1; }
+	fi
+	start_engine
+	port_ready 5353 || { rollback_start; return 1; }
 	if [ "$probe_enabled" = 1 ]; then
 		is_uint "$probe_port" || { rollback_start; return 1; }
 		port_ready "$probe_port" || { rollback_start; return 1; }
@@ -662,7 +700,12 @@ start_service() {
 		probe_until_ready "$probe_port" >>"$RUNTIME/probe.log" 2>&1 &
 		return 0
 	fi
-	recover_service
+	acquire_lock || return 1
+	activate_takeover "$probe_port"
+	result=$?
+	release_lock
+	[ "$result" -eq 0 ] || { rollback_start; return 1; }
+	log "proxy mode started"
 }
 
 stop_service() {
