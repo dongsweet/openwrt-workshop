@@ -20,28 +20,32 @@ cat > "$TEST_DIR/bin/curl" <<EOF
 #!/bin/sh
 url=''
 out=''
+head=0
 while [ "\$#" -gt 0 ]; do
 	case "\$1" in
+		-*I*) head=1; shift ;;
 		-o) out="\$2"; shift 2 ;;
+		-w) shift 2 ;;
 		http*) url="\$1"; shift ;;
 		*) shift ;;
 	esac
 done
+if [ "\$head" = 1 ]; then
+	printf 'HTTP/2 302\r\nlocation: https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612082203/geoip.dat\r\n\r\n'
+	exit 0
+fi
 case "\$url" in
-	*releases/latest)
-		printf '%s\n' '{"tag_name": "202612082203", "assets": ['
-		printf '%s\n' '{"name": "geoip.dat", "browser_download_url": "https://example.test/download/202612082203/geoip.dat"},'
-		printf '%s\n' '{"name": "geoip.dat.sha256sum", "browser_download_url": "https://example.test/download/202612082203/geoip.dat.sha256sum"},'
-		printf '%s\n' '{"name": "geosite.dat", "browser_download_url": "https://example.test/download/202612082203/geosite.dat"},'
-		printf '%s\n' '{"name": "geosite.dat.sha256sum", "browser_download_url": "https://example.test/download/202612082203/geosite.dat.sha256sum"}'
-		printf '%s\n' ']}'
-		;;
-	*geoip.dat.sha256sum) printf '%s  geoip.dat\n' '$geoip_sum' ;;
-	*geosite.dat.sha256sum) printf '%s  geosite.dat\n' '$geosite_sum' ;;
-	*geoip.dat) cat '$TEST_DIR/geoip.dat' ;;
-	*geosite.dat) cat '$TEST_DIR/geosite.dat' ;;
+	*geoip.dat.sha256sum) body="\$(printf '%s  geoip.dat\n' '$geoip_sum')" ;;
+	*geosite.dat.sha256sum) body="\$(printf '%s  geosite.dat\n' '$geosite_sum')" ;;
+	*geoip.dat) body="\$(cat '$TEST_DIR/geoip.dat')" ;;
+	*geosite.dat) body="\$(cat '$TEST_DIR/geosite.dat')" ;;
 	*) exit 22 ;;
 esac
+if [ -n "\$out" ]; then
+	printf '%s\n' "\$body" > "\$out"
+else
+	printf '%s\n' "\$body"
+fi
 EOF
 cat > "$TEST_DIR/bin/logger" <<'EOF'
 #!/bin/sh

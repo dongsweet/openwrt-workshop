@@ -11,7 +11,6 @@ GEOIP_FILE="${V2RAYB_GEOIP_FILE:-$GEO_DIR/geoip.dat}"
 GEOSITE_FILE="${V2RAYB_GEOSITE_FILE:-$GEO_DIR/geosite.dat}"
 STATE_DIR="${V2RAYB_STATE_DIR:-/tmp/v2rayB}"
 VERSION_FILE="$STATE_DIR/geodata-version"
-RELEASE_API="${V2RAYB_GEO_RELEASE_API:-https://api.github.com/repos/Loyalsoldier/v2ray-rules-dat/releases/latest}"
 MIN_GEOIP_BYTES="${V2RAYB_GEOIP_MIN_BYTES:-65536}"
 MIN_GEOSITE_BYTES="${V2RAYB_GEOSITE_MIN_BYTES:-1}"
 BUNDLED_GEOIP="${V2RAYB_BUNDLED_GEOIP:-/usr/share/v2rayB/geoip-cn.dat}"
@@ -64,46 +63,10 @@ for pair in "geoip.dat:$GEOIP_FILE" "geosite.dat:$GEOSITE_FILE"; do
 	fi
 done
 
-# Resolve the newest release tag and its asset URLs. The API response is parsed
-# without jq so the router needs no extra dependency.
-release_json="$(curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors \
-	--connect-timeout 15 --max-time 60 "$RELEASE_API")" || {
-	log "geo data release feed is unreachable"
-	install_bundled || die "failed to query the geo data release feed"
-	exit 0
-}
-
-tag="$(printf '%s\n' "$release_json" |
-	awk 'BEGIN { RS = "," } /"tag_name"/ {
-		sub(/.*"tag_name"[[:space:]]*:[[:space:]]*"/, "")
-		sub(/".*/, "")
-		print
-		exit
-	}')"
-[ -n "$tag" ] || die "geo data release tag could not be determined"
-
-asset_url() {
-	printf '%s\n' "$release_json" |
-		awk -v want="$1" '
-			{
-				line = $0
-				while (match(line, /https:[^"]+/)) {
-					url = substr(line, RSTART, RLENGTH)
-					if (url ~ /\/download\// && url ~ ("/" want "$")) {
-						print url
-						exit
-					}
-					line = substr(line, RSTART + RLENGTH)
-				}
-			}'
-}
-
-geoip_url="$(asset_url geoip.dat)"
-geosite_url="$(asset_url geosite.dat)"
-geoip_sum_url="$(asset_url geoip.dat.sha256sum)"
-geosite_sum_url="$(asset_url geosite.dat.sha256sum)"
-[ -n "$geoip_url" ] || die "geoip.dat asset is missing from release $tag"
-[ -n "$geosite_url" ] || die "geosite.dat asset is missing from release $tag"
+# Prefer the "latest" release redirect: it is served by the release CDN and is
+# not subject to the GitHub REST API rate limit that unauthenticated routers
+# regularly hit behind shared carrier NAT addresses.
+RELEASE_BASE="${V2RAYB_GEO_RELEASE_BASE:-https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download}"
 
 work="$STATE_DIR/geodata.$$"
 rm -rf "$work"
@@ -112,8 +75,18 @@ trap 'rm -rf "$work"' EXIT HUP INT TERM
 
 fetch() {
 	curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors \
-		--connect-timeout 15 --max-time 300 "$1" > "$2" ||
-		die "failed to download $1"
+		--connect-timeout 15 --max-time 300 "$1" > "$2"
+}
+
+# Resolve the release tag from the first redirect. The final CDN URL carries a
+# signed token but no version, so the Location header is the reliable source.
+resolve_tag() {
+	location="$(curl -fsSI --retry 3 --retry-delay 2 --retry-all-errors \
+		--connect-timeout 15 --max-time 60 "$RELEASE_BASE/geoip.dat" 2>/dev/null |
+		tr -d '\r' | grep -i '^location:' | head -n1 |
+		sed 's/^[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]:[[:space:]]*//')"
+	printf '%s\n' "$location" |
+		sed -n 's#.*/releases/download/\([^/]*\)/.*#\1#p'
 }
 
 verify_checksum() {
@@ -121,12 +94,15 @@ verify_checksum() {
 	sum_url="$2"
 	label="$3"
 	[ -n "$sum_url" ] || return 0
-	fetch "$sum_url" "$work/$label.sha256sum"
+	fetch "$sum_url" "$work/$label.sha256sum" || return 1
 	expected="$(awk 'NF { print tolower($1); exit }' "$work/$label.sha256sum")"
-	[ -n "$expected" ] || die "$label checksum file is empty"
+	[ -n "$expected" ] || return 1
 	actual="$(sha256sum "$file" | awk '{ print tolower($1) }')"
-	[ "$actual" = "$expected" ] ||
-		die "$label checksum mismatch (expected $expected, got $actual)"
+	[ "$actual" = "$expected" ] || {
+		log "$label checksum mismatch (expected $expected, got $actual)"
+		return 1
+	}
+	return 0
 }
 
 # V2Ray geo data files are protobuf streams. Reject empty files and obvious
@@ -141,20 +117,31 @@ valid_geo_file() {
 	return 0
 }
 
-fetch "$geoip_url" "$work/geoip.dat" || {
-	log "geoip.dat download failed"
-	install_bundled || die "failed to download $geoip_url"
+# The release tag is resolved from the redirect header, not the REST API, so a
+# shared NAT address hitting the GitHub rate limit does not break updates.
+tag="$(resolve_tag)"
+[ -n "$tag" ] || tag=unknown
+
+download_ok=1
+fetch "$RELEASE_BASE/geoip.dat" "$work/geoip.dat" || download_ok=0
+if [ "$download_ok" = 1 ]; then
+	fetch "$RELEASE_BASE/geosite.dat" "$work/geosite.dat" || download_ok=0
+fi
+if [ "$download_ok" = 1 ]; then
+	verify_checksum "$work/geoip.dat" "$RELEASE_BASE/geoip.dat.sha256sum" geoip.dat || download_ok=0
+fi
+if [ "$download_ok" = 1 ]; then
+	verify_checksum "$work/geosite.dat" "$RELEASE_BASE/geosite.dat.sha256sum" geosite.dat || download_ok=0
+fi
+if [ "$download_ok" = 1 ]; then
+	valid_geo_file "$work/geoip.dat" "$MIN_GEOIP_BYTES" || download_ok=0
+	valid_geo_file "$work/geosite.dat" "$MIN_GEOSITE_BYTES" || download_ok=0
+fi
+if [ "$download_ok" = 0 ]; then
+	log "geo data download failed; installing the bundled dataset"
+	install_bundled || die "geo data download failed and no bundled dataset is available"
 	exit 0
-}
-fetch "$geosite_url" "$work/geosite.dat" || {
-	log "geosite.dat download failed"
-	install_bundled || die "failed to download $geosite_url"
-	exit 0
-}
-verify_checksum "$work/geoip.dat" "$geoip_sum_url" geoip.dat
-verify_checksum "$work/geosite.dat" "$geosite_sum_url" geosite.dat
-valid_geo_file "$work/geoip.dat" "$MIN_GEOIP_BYTES" || die "downloaded geoip.dat is not usable"
-valid_geo_file "$work/geosite.dat" "$MIN_GEOSITE_BYTES" || die "downloaded geosite.dat is not usable"
+fi
 
 changed=0
 if [ -f "$GEOIP_FILE" ] && cmp -s "$work/geoip.dat" "$GEOIP_FILE"; then
