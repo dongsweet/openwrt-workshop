@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=v2rayb
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=195
+PKG_RELEASE:=198
 PKG_MAINTAINER:=local
 PKG_LICENSE:=MIT
 PKGARCH:=all
@@ -84,7 +84,7 @@ define Package/v2rayb/postinst
 		/etc/init.d/v2rayB enable >/dev/null 2>&1 || exit 1
 		before_state="$$(/usr/libexec/v2rayB/v2rayBctl status 2>/dev/null | sed -n 's/^state=//p' | head -n1)"
 		case "$$before_state" in
-			proxy|probing) /etc/init.d/v2rayB restart >/dev/null 2>&1 || exit 1 ;;
+			proxy|probing) /etc/init.d/v2rayB restart >/dev/null 2>&1 ;;
 			suspended) ;;
 			*) /etc/init.d/v2rayB start >/dev/null 2>&1 ;;
 		esac

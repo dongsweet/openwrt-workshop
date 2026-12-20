@@ -2983,7 +2983,7 @@ case "$command" in
 	update-node) [ "$#" -eq 6 ] || usage; cmd_update_node "$@" ;;
 	set-node-enabled) [ "$#" -eq 2 ] || usage; cmd_set_node_enabled "$@" ;;
 	delete-node) [ "$#" -eq 1 ] || usage; cmd_delete_node "$1" ;;
-	add-profile) [ "$#" -ge 2 ] && [ "$#" -le 15 ] || usage; cmd_add_profile "$@" ;;
+	add-profile) [ "$#" -ge 2 ] && [ "$#" -le 17 ] || usage; cmd_add_profile "$@" ;;
 	update-profile) [ "$#" -ge 3 ] && [ "$#" -le 18 ] || usage; cmd_update_profile "$@" ;;
 	set-profile-policy) [ "$#" -ge 4 ] && [ "$#" -le 15 ] || usage; cmd_set_profile_policy "$@" ;;
 	set-profile-enabled) [ "$#" -eq 2 ] || usage; cmd_set_profile_enabled "$@" ;;

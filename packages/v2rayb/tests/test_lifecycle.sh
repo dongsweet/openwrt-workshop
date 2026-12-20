@@ -780,6 +780,7 @@ if grep -q '"$CTL" test-dnsmasq' "$ROOT/files/etc/init.d/v2rayB"; then
 	exit 1
 fi
 grep -q '"$CTL" get-setting service_enabled' "$ROOT/files/etc/init.d/v2rayB"
+grep -q '3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- 10>&- 11>&- 12>&-' "$ROOT/files/etc/init.d/v2rayB"
 grep -q 'service_enabled' "$ROOT/files/etc/v2rayB/schema.sql"
 grep -q 'cmd_get_setting()' "$ROOT/files/usr/libexec/v2rayB/v2rayBctl"
 grep -q 'get-setting) \[ "$#" -eq 1 \]' "$ROOT/files/usr/libexec/v2rayB/v2rayBctl"

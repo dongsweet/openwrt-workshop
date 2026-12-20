@@ -155,4 +155,9 @@ fi
 "$sqlite" "$V2RAYB_DB" "INSERT INTO settings(key,value) VALUES('draft_pending','1') ON CONFLICT(key) DO UPDATE SET value='1';"
 "$ctl" status | grep -q '^draft_pending=0$'
 
+# The LuCI add-profile RPC passes all 17 policy arguments.
+"$ctl" add-profile full-profile 1 223.5.5.5:53 '80,443' 1 1 1 'xn--ngstr-lra8j.com' '' 0 12345 1 12346 v2ray 'example.com' IPIfNonMatch 1 >/dev/null
+"$ctl" status | grep -q '^draft_pending=1$'
+"$ctl" revert-draft
+
 echo "draft tests: ok"
