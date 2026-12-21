@@ -17,6 +17,11 @@ ctl="$ROOT/files/usr/libexec/v2rayB/v2rayBctl"
 sqlite="$ROOT/tests/sqlite3-wrapper.py"
 
 "$ctl" init-db
+# The runtime directory must stay traversable even when the control process
+# runs with a restrictive umask (for example when invoked by rpcd).
+runtime_mode_dir="$TEST_DIR/runtime-mode"
+(umask 077; V2RAYB_STATE_DIR="$runtime_mode_dir" "$ctl" init-db)
+[ "$(stat -c '%a' "$runtime_mode_dir")" = 755 ]
 "$ctl" add-node original vless original.example.com 443 \
 	'{"settings":{"vnext":[{"address":"original.example.com","port":443,"users":[{"id":"00000000-0000-0000-0000-000000000000","encryption":"none"}]}]}}' >/dev/null
 "$ctl" add-profile original-profile 1 >/dev/null

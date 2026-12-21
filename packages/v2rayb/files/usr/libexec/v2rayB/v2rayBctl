@@ -535,6 +535,9 @@ ensure_db() {
 	require_sqlite
 	[ -f "$SCHEMA" ] || die "schema not found: $SCHEMA"
 	mkdir -p "$(dirname "$DB")" "$STATE_DIR" "$ACTIVE_DIR" "$RULE_DIR"
+	# The engine runs as an unprivileged user and must traverse the runtime
+	# directory to reach its configuration and log files.
+	chmod 755 "$STATE_DIR" || die "cannot prepare runtime directory"
 	if [ ! -s "$DB" ]; then
 		"$SQLITE3" -batch -bail "$DB" < "$SCHEMA"
 		chmod 600 "$DB"
