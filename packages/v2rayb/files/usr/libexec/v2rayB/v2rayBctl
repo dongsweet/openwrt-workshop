@@ -403,7 +403,7 @@ setting() {
 
 draft_pending() {
 	[ "$(setting draft_pending)" = 1 ] || return 1
-	count="$(db_sql "SELECT (SELECT COUNT(*) FROM draft_nodes) + (SELECT COUNT(*) FROM draft_profiles) + (SELECT COUNT(*) FROM draft_policies) + (SELECT COUNT(*) FROM draft_source_deletions);" | tr -d '[:space:]')"
+	count="$(db_sql "SELECT (SELECT COUNT(*) FROM draft_nodes) + (SELECT COUNT(*) FROM draft_profiles) + (SELECT COUNT(*) FROM draft_policies) + (SELECT COUNT(*) FROM draft_source_deletions) + (SELECT COUNT(*) FROM settings WHERE key='draft_added_source_ids' AND value<>'');" | tr -d '[:space:]')"
 	[ "$count" -gt 0 ] 2>/dev/null && return 0
 	[ "$(setting active_profile)" != "$(setting draft_active_profile)" ] && return 0
 	[ "$(setting service_enabled)" != "$(setting draft_service_enabled)" ] && return 0
@@ -429,6 +429,7 @@ begin_draft() {
 		INSERT INTO draft_profiles(id,name,engine,policy_id,engine_options_json,enabled,created_at,updated_at) SELECT id,name,engine,policy_id,engine_options_json,enabled,created_at,updated_at FROM profiles;
 		INSERT INTO draft_profile_nodes(profile_id,node_id,role,priority) SELECT profile_id,node_id,role,priority FROM profile_nodes;
 		DELETE FROM settings WHERE key IN ('draft_active_profile','draft_service_enabled','draft_direct_dns_upstreams','draft_bypass_sources4','draft_auto_pass_node_endpoints','draft_watchdog_enabled','draft_watchdog_auto_recover','draft_watchdog_restart_engine');
+		DELETE FROM settings WHERE key='draft_added_source_ids';
 		INSERT INTO settings(key,value,updated_at) SELECT 'draft_active_profile',value,CURRENT_TIMESTAMP FROM settings WHERE key='active_profile';
 		INSERT INTO settings(key,value,updated_at) SELECT 'draft_service_enabled',value,CURRENT_TIMESTAMP FROM settings WHERE key='service_enabled';
 		INSERT INTO settings(key,value,updated_at) SELECT 'draft_direct_dns_upstreams',value,CURRENT_TIMESTAMP FROM settings WHERE key='direct_dns_upstreams';
@@ -470,12 +471,33 @@ draft_change_commit() {
 }
 
 discard_drafts() {
+	added_source_ids="$(db_sql "SELECT value FROM settings WHERE key='draft_added_source_ids';" 2>/dev/null | sed -n '1p' || :)"
+	added_source_list=""
+	if [ -n "$added_source_ids" ]; then
+		old_ifs="$IFS"
+		IFS=,
+		for added_source_id in $added_source_ids; do
+			is_uint "$added_source_id" || continue
+			if [ -n "$added_source_list" ]; then
+				added_source_list="$added_source_list,$added_source_id"
+			else
+				added_source_list="$added_source_id"
+			fi
+		done
+		IFS="$old_ifs"
+	fi
+	added_source_delete_sql=""
+	if [ -n "$added_source_list" ]; then
+		added_source_delete_sql="DELETE FROM sources WHERE id IN ($added_source_list) AND NOT EXISTS (SELECT 1 FROM nodes WHERE nodes.source_id=sources.id);"
+	fi
 	db_sql "BEGIN;
 		DELETE FROM draft_profile_nodes;
 		DELETE FROM draft_profiles;
 		DELETE FROM draft_nodes;
 		DELETE FROM draft_policies;
 		DELETE FROM draft_source_deletions;
+		$added_source_delete_sql
+		DELETE FROM settings WHERE key='draft_added_source_ids';
 		DELETE FROM sources WHERE type='manual' AND name='manual' AND NOT EXISTS (SELECT 1 FROM nodes WHERE source_id=sources.id);
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='active_profile'),''),updated_at=CURRENT_TIMESTAMP WHERE key='draft_active_profile';
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='service_enabled'),'0'),updated_at=CURRENT_TIMESTAMP WHERE key='draft_service_enabled';
@@ -636,7 +658,7 @@ ensure_db() {
 		db_sql "DELETE FROM settings WHERE key IN ('direct_dns','transparent_proxy_ports','draft_direct_dns','draft_transparent_proxy_ports');"
 	fi
 	if [ "$(setting draft_pending)" != 1 ]; then
-		stale_draft_rows="$(db_sql "SELECT (SELECT COUNT(*) FROM draft_nodes) + (SELECT COUNT(*) FROM draft_profiles) + (SELECT COUNT(*) FROM draft_policies) + (SELECT COUNT(*) FROM draft_profile_nodes) + (SELECT COUNT(*) FROM draft_source_deletions);" | tr -d '[:space:]')"
+		stale_draft_rows="$(db_sql "SELECT (SELECT COUNT(*) FROM draft_nodes) + (SELECT COUNT(*) FROM draft_profiles) + (SELECT COUNT(*) FROM draft_policies) + (SELECT COUNT(*) FROM draft_profile_nodes) + (SELECT COUNT(*) FROM draft_source_deletions) + (SELECT COUNT(*) FROM settings WHERE key='draft_added_source_ids' AND value<>'');" | tr -d '[:space:]')"
 		if [ "$stale_draft_rows" -gt 0 ] 2>/dev/null; then
 			discard_drafts
 		fi
@@ -733,16 +755,47 @@ cmd_add_source() {
 			;;
 		*) die "invalid source type" ;;
 	esac
+	existing_source_id="$(db_sql "SELECT id FROM sources WHERE type=$(sql_quote "$type") AND name=$(sql_quote "$name");" | sed -n '1p')"
 	db_sql "INSERT INTO sources(type, name, url, format, ipv4_only, updated_at) VALUES($(sql_quote "$type"), $(sql_quote "$name"), $(sql_quote "$url"), $(sql_quote "$format"), $ipv4_only, CURRENT_TIMESTAMP) ON CONFLICT(type, name) DO UPDATE SET url=excluded.url, format=excluded.format, ipv4_only=excluded.ipv4_only, updated_at=CURRENT_TIMESTAMP;"
+	# Re-adding a subscription that was staged for deletion cancels that
+	# deletion and restores the draft copy of its nodes; otherwise
+	# list-sources would keep hiding the row and report its id as unreadable.
+	source_id="$(db_sql "SELECT id FROM sources WHERE type=$(sql_quote "$type") AND name=$(sql_quote "$name");" | sed -n '1p')"
+	is_uint "$source_id" || return 0
+	is_staged_deletion="$(db_sql "SELECT COUNT(*) FROM draft_source_deletions WHERE source_id=$source_id;" | tr -d '[:space:]')"
+	# Subscription saves are draft changes. A newly added source is removed
+	# again by Reset unless it is referenced by an applied node.
+	draft_change_begin
+	if ! is_uint "$existing_source_id"; then
+		added_source_ids="$(setting draft_added_source_ids)"
+		case ",$added_source_ids," in
+			*",$source_id,"*) ;;
+			*)
+				if [ -n "$added_source_ids" ]; then
+					added_source_ids="$added_source_ids,$source_id"
+				else
+					added_source_ids="$source_id"
+				fi
+				db_sql "INSERT INTO settings(key,value,updated_at) VALUES('draft_added_source_ids',$(sql_quote "$added_source_ids"),CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP;"
+				;;
+		esac
+	fi
+	if [ "$is_staged_deletion" = 1 ]; then
+		db_sql "DELETE FROM draft_source_deletions WHERE source_id=$source_id;
+			INSERT OR IGNORE INTO draft_nodes(id,source_id,name,protocol,server,port,data_json,enabled,last_latency_ms,last_checked_at,last_error,created_at,updated_at) SELECT id,source_id,name,protocol,server,port,data_json,enabled,last_latency_ms,last_checked_at,last_error,created_at,updated_at FROM nodes WHERE source_id=$source_id;"
+	fi
+	draft_change_commit
 }
 
 cmd_list_sources() {
 	ensure_db
 	source_filter=""
+	nodes_table=nodes
 	if draft_pending; then
 		source_filter="WHERE NOT EXISTS (SELECT 1 FROM draft_source_deletions dsd WHERE dsd.source_id=s.id)"
+		nodes_table=draft_nodes
 	fi
-	db_sql "SELECT s.id || char(9) || s.type || char(9) || s.name || char(9) || COALESCE(s.url, '') || char(9) || COALESCE(s.format, 'auto') || char(9) || s.enabled || char(9) || COALESCE(s.last_updated, '') || char(9) || COALESCE(s.last_error, '') || char(9) || (SELECT COUNT(*) FROM nodes n WHERE n.source_id=s.id) || char(9) || COALESCE(s.ipv4_only, 1) FROM sources s $source_filter ORDER BY s.type, s.name;"
+	db_sql "SELECT s.id || char(9) || s.type || char(9) || s.name || char(9) || COALESCE(s.url, '') || char(9) || COALESCE(s.format, 'auto') || char(9) || s.enabled || char(9) || COALESCE(s.last_updated, '') || char(9) || COALESCE(s.last_error, '') || char(9) || (SELECT COUNT(*) FROM $nodes_table n WHERE n.source_id=s.id) || char(9) || COALESCE(s.ipv4_only, 1) FROM sources s $source_filter ORDER BY s.type, s.name;"
 }
 
 set_source_error() {
@@ -766,8 +819,17 @@ EOF
 	[ "$type" = subscription ] || die "source is not a subscription"
 	[ -n "$url" ] || die "subscription URL is empty"
 	case "$ipv4_only" in 0|1) ;; *) die "invalid subscription IPv4 setting" ;; esac
-	draft_pending && die "apply or revert pending changes before updating a subscription"
-	active_before="$(db_sql "SELECT n.server || char(9) || n.data_json FROM profiles p JOIN profile_nodes pn ON pn.profile_id=p.id JOIN nodes n ON n.id=pn.node_id WHERE p.id=(SELECT value FROM settings WHERE key='active_profile') AND n.source_id=$source_id ORDER BY pn.priority, n.id LIMIT 1;")"
+	staged_deletion="$(db_sql "SELECT COUNT(*) FROM draft_source_deletions WHERE source_id=$source_id;" | tr -d '[:space:]')"
+	[ "$staged_deletion" = 0 ] || die "subscription is staged for deletion"
+	nodes_table=nodes
+	profile_nodes_table=profile_nodes
+	active_before=""
+	if draft_pending; then
+		nodes_table=draft_nodes
+		profile_nodes_table=draft_profile_nodes
+	else
+		active_before="$(db_sql "SELECT n.server || char(9) || n.data_json FROM profiles p JOIN profile_nodes pn ON pn.profile_id=p.id JOIN nodes n ON n.id=pn.node_id WHERE p.id=(SELECT value FROM settings WHERE key='active_profile') AND n.source_id=$source_id ORDER BY pn.priority, n.id LIMIT 1;")"
+	fi
 	[ -x "$SUBSCRIPTION_PARSER" ] || die "subscription parser is not installed"
 	mkdir -p "$SUBSCRIPTION_DIR" || die "cannot create subscription cache directory"
 	chmod 700 "$SUBSCRIPTION_DIR" 2>/dev/null || :
@@ -819,11 +881,11 @@ EOF
 		while IFS="$(printf '\t')" read -r node_name protocol server port data_json; do
 			[ -n "$node_name" ] || continue
 			printf 'INSERT OR IGNORE INTO import_names(name) VALUES(%s);\n' "$(sql_quote "$node_name")"
-		printf 'INSERT INTO nodes(source_id,name,protocol,server,port,data_json,enabled,last_error,updated_at) VALUES(%s,%s,%s,%s,%s,%s,1,NULL,CURRENT_TIMESTAMP) ON CONFLICT(source_id,name) DO UPDATE SET protocol=excluded.protocol,server=excluded.server,port=excluded.port,data_json=excluded.data_json,last_error=NULL,updated_at=CURRENT_TIMESTAMP;\n' \
+		printf 'INSERT INTO %s(source_id,name,protocol,server,port,data_json,enabled,last_error,updated_at) VALUES(%s,%s,%s,%s,%s,%s,1,NULL,CURRENT_TIMESTAMP) ON CONFLICT(source_id,name) DO UPDATE SET protocol=excluded.protocol,server=excluded.server,port=excluded.port,data_json=excluded.data_json,last_error=NULL,updated_at=CURRENT_TIMESTAMP;\n' "$nodes_table" \
 				"$source_id" "$(sql_quote "$node_name")" "$(sql_quote "$protocol")" "$(sql_quote "$server")" "$port" "$(sql_quote "$data_json")"
 		done < "$nodes_tmp"
-		printf "UPDATE nodes SET last_error='not present in latest subscription',updated_at=CURRENT_TIMESTAMP WHERE source_id=%s AND name NOT IN (SELECT name FROM import_names);\\n" "$source_id"
-		printf 'DELETE FROM nodes WHERE source_id=%s AND name NOT IN (SELECT name FROM import_names) AND NOT EXISTS (SELECT 1 FROM profile_nodes WHERE profile_nodes.node_id=nodes.id);\n' "$source_id"
+		printf "UPDATE %s SET last_error='not present in latest subscription',updated_at=CURRENT_TIMESTAMP WHERE source_id=%s AND name NOT IN (SELECT name FROM import_names);\\n" "$nodes_table" "$source_id"
+		printf 'DELETE FROM %s WHERE source_id=%s AND name NOT IN (SELECT name FROM import_names) AND NOT EXISTS (SELECT 1 FROM %s WHERE %s.node_id=%s.id);\n' "$nodes_table" "$source_id" "$profile_nodes_table" "$profile_nodes_table" "$nodes_table"
 		printf 'UPDATE sources SET last_error=NULL,last_updated=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=%s; COMMIT;\n' "$source_id"
 	} > "$sql_tmp"
 	if ! "$SQLITE3" -cmd ".timeout $SQLITE_BUSY_TIMEOUT_MS" -batch -bail "$DB" < "$sql_tmp"; then
@@ -831,10 +893,16 @@ EOF
 		die "subscription nodes could not be committed"
 	fi
 	mv "$raw_tmp" "$SUBSCRIPTION_DIR/$source_id.raw" || die "could not replace subscription cache"
+	if [ "$nodes_table" = draft_nodes ]; then
+		draft_change_begin
+		draft_change_commit
+	fi
 	active_runtime_changed=0
-	active_after="$(db_sql "SELECT n.server || char(9) || n.data_json FROM profiles p JOIN profile_nodes pn ON pn.profile_id=p.id JOIN nodes n ON n.id=pn.node_id WHERE p.id=(SELECT value FROM settings WHERE key='active_profile') AND n.source_id=$source_id ORDER BY pn.priority, n.id LIMIT 1;")"
-	if [ -n "$active_before" ] && [ "$active_before" != "$active_after" ]; then
-		active_runtime_changed=1
+	if [ "$nodes_table" = nodes ]; then
+		active_after="$(db_sql "SELECT n.server || char(9) || n.data_json FROM profiles p JOIN profile_nodes pn ON pn.profile_id=p.id JOIN nodes n ON n.id=pn.node_id WHERE p.id=(SELECT value FROM settings WHERE key='active_profile') AND n.source_id=$source_id ORDER BY pn.priority, n.id LIMIT 1;")"
+		if [ -n "$active_before" ] && [ "$active_before" != "$active_after" ]; then
+			active_runtime_changed=1
+		fi
 	fi
 	printf 'source_id=%s\nnodes=%s\ncache=%s\n' "$source_id" "$node_count" "$SUBSCRIPTION_DIR/$source_id.raw"
 	printf 'active_runtime_changed=%s\n' "$active_runtime_changed"
@@ -846,7 +914,8 @@ cmd_subscription_update_start() {
 	is_uint "$source_id" || die "source id must be numeric"
 	source_type="$(db_sql "SELECT type FROM sources WHERE id=$source_id;")"
 	[ "$source_type" = subscription ] || die "subscription source not found: $source_id"
-	draft_pending && die "apply or revert pending changes before updating a subscription"
+	staged_deletion="$(db_sql "SELECT COUNT(*) FROM draft_source_deletions WHERE source_id=$source_id;" | tr -d '[:space:]')"
+	[ "$staged_deletion" = 0 ] || die "subscription is staged for deletion"
 
 	mkdir -p "$SUBSCRIPTION_JOB_ROOT" || die "cannot create subscription job directory"
 	find "$SUBSCRIPTION_JOB_ROOT" -mindepth 1 -maxdepth 1 -type d -mmin +60 -exec rm -rf {} + 2>/dev/null || :
@@ -909,7 +978,9 @@ cmd_delete_source() {
 	refs="$(db_sql "SELECT COUNT(*) FROM $profile_nodes_table pn JOIN $nodes_table n ON n.id=pn.node_id WHERE n.source_id=$source_id;" | tr -d '[:space:]')"
 	[ "$refs" = 0 ] || die "subscription has nodes referenced by a profile"
 	draft_change_begin
-	db_sql "DELETE FROM draft_nodes WHERE source_id=$source_id; INSERT OR IGNORE INTO draft_source_deletions(source_id) VALUES($source_id);"
+	# Keep the draft nodes while the source is hidden so re-adding the same
+	# subscription name can restore them without fetching again.
+	db_sql "INSERT OR IGNORE INTO draft_source_deletions(source_id) VALUES($source_id);"
 	draft_change_commit
 }
 
@@ -1209,7 +1280,7 @@ cmd_apply_draft() {
 		DELETE FROM policies;
 		DELETE FROM sources WHERE id IN (SELECT source_id FROM draft_source_deletions);
 		INSERT INTO policies(id,name,dns_policy_json,routing_policy_json,created_at,updated_at,direct_dns,transparent_proxy_ports,transparent_proxy_port,probe_enabled,probe_port,bypass_china,use_v2ray_dns,mosdns_enabled,mosdns_domains,mosdns_match_rules,proxy_router_traffic,force_proxy_domains) SELECT id,name,dns_policy_json,routing_policy_json,created_at,updated_at,direct_dns,transparent_proxy_ports,transparent_proxy_port,probe_enabled,probe_port,bypass_china,use_v2ray_dns,mosdns_enabled,mosdns_domains,mosdns_match_rules,proxy_router_traffic,force_proxy_domains FROM draft_policies;
-		INSERT INTO nodes(id,source_id,name,protocol,server,port,data_json,enabled,last_latency_ms,last_checked_at,last_error,created_at,updated_at) SELECT id,source_id,name,protocol,server,port,data_json,enabled,last_latency_ms,last_checked_at,last_error,created_at,updated_at FROM draft_nodes;
+		INSERT INTO nodes(id,source_id,name,protocol,server,port,data_json,enabled,last_latency_ms,last_checked_at,last_error,created_at,updated_at) SELECT id,source_id,name,protocol,server,port,data_json,enabled,last_latency_ms,last_checked_at,last_error,created_at,updated_at FROM draft_nodes WHERE NOT EXISTS (SELECT 1 FROM draft_source_deletions dsd WHERE dsd.source_id=draft_nodes.source_id);
 		INSERT INTO profiles(id,name,engine,policy_id,engine_options_json,enabled,created_at,updated_at) SELECT id,name,engine,policy_id,engine_options_json,enabled,created_at,updated_at FROM draft_profiles;
 		INSERT INTO profile_nodes(profile_id,node_id,role,priority) SELECT profile_id,node_id,role,priority FROM draft_profile_nodes;
 		UPDATE settings SET value=COALESCE((SELECT value FROM settings WHERE key='draft_active_profile'),value),updated_at=CURRENT_TIMESTAMP WHERE key='active_profile';
@@ -1226,6 +1297,7 @@ cmd_apply_draft() {
 		DELETE FROM draft_nodes;
 		DELETE FROM draft_policies;
 		DELETE FROM draft_source_deletions;
+		DELETE FROM settings WHERE key='draft_added_source_ids';
 		INSERT INTO settings(key,value,updated_at) VALUES('draft_pending','0',CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value='0',updated_at=CURRENT_TIMESTAMP;
 		DELETE FROM sources WHERE type='manual' AND name='manual' AND NOT EXISTS (SELECT 1 FROM nodes WHERE source_id=sources.id) AND NOT EXISTS (SELECT 1 FROM draft_nodes WHERE source_id=sources.id);
 		COMMIT;"
@@ -1631,8 +1703,12 @@ cmd_revert_draft() {
 cmd_list_nodes() {
 	ensure_db
 	nodes_table=nodes
-	draft_pending && nodes_table=draft_nodes
-	db_sql "SELECT n.id || char(9) || n.name || char(9) || n.protocol || char(9) || n.server || char(9) || n.port || char(9) || n.enabled || char(9) || COALESCE(s.type, 'manual') || char(9) || COALESCE(s.name, '') || char(9) || COALESCE(n.last_latency_ms, '') || char(9) || COALESCE(n.last_checked_at, '') || char(9) || COALESCE(n.last_error, '') FROM $nodes_table n LEFT JOIN sources s ON s.id=n.source_id ORDER BY n.id;"
+	node_filter=""
+	if draft_pending; then
+		nodes_table=draft_nodes
+		node_filter="WHERE NOT EXISTS (SELECT 1 FROM draft_source_deletions dsd WHERE dsd.source_id=n.source_id)"
+	fi
+	db_sql "SELECT n.id || char(9) || n.name || char(9) || n.protocol || char(9) || n.server || char(9) || n.port || char(9) || n.enabled || char(9) || COALESCE(s.type, 'manual') || char(9) || COALESCE(s.name, '') || char(9) || COALESCE(n.last_latency_ms, '') || char(9) || COALESCE(n.last_checked_at, '') || char(9) || COALESCE(n.last_error, '') FROM $nodes_table n LEFT JOIN sources s ON s.id=n.source_id $node_filter ORDER BY n.id;"
 }
 
 cmd_get_node() {
