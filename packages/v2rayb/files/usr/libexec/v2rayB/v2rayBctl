@@ -1898,9 +1898,19 @@ cmd_render_v2ray() {
 		printf '%s\n' '    {"tag":"blocked","protocol":"blackhole","settings":{}}],'
 		dns_route_rule=""
 		if [ "$domain_strategy" = IPOnDemand ]; then
-			engine_dns_server="$(xray_dns_server "$direct_dns")" || die "invalid engine DNS endpoint: $direct_dns"
+			# Match the client-facing DNS policy: with V2Ray DNS enabled the
+			# engine's own DNS lookup must use the proxied remote resolver,
+			# not the direct upstream (which may return polluted answers and
+			# would also drop traffic into the direct route).
+			if [ "$use_v2ray_dns" = 1 ]; then
+				engine_dns_server='{"address":"127.0.0.1","port":5353}'
+				engine_dns_outbound=proxy
+			else
+				engine_dns_server="$(xray_dns_server "$direct_dns")" || die "invalid engine DNS endpoint: $direct_dns"
+				engine_dns_outbound=direct
+			fi
 			printf '  "dns": {"servers": [%s], "tag": "dns-bootstrap"},\n' "$engine_dns_server"
-			dns_route_rule='    {"type":"field","inboundTag":["dns-bootstrap"],"outboundTag":"direct"},'
+			dns_route_rule="    {\"type\":\"field\",\"inboundTag\":[\"dns-bootstrap\"],\"outboundTag\":\"$engine_dns_outbound\"},"
 		fi
 		printf '  "routing": {"domainStrategy":"%s","rules":[\n' "$domain_strategy"
 		if [ -n "$dns_route_rule" ]; then
