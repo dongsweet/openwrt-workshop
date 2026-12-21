@@ -1894,7 +1894,7 @@ cmd_render_v2ray() {
 		printf '%s\n' '    {"tag":"direct","protocol":"freedom","settings":{}},'
 		printf '%s\n' '    {"tag":"blocked","protocol":"blackhole","settings":{}}],'
 		if [ "$domain_strategy" = IPOnDemand ]; then
-			printf '  "dns": {"servers": ["%s"]},\n' "$direct_dns"
+			printf '  "dns": {"servers": ["%s"]},\n' "$(endpoint_to_addr "$direct_dns")"
 		fi
 		printf '  "routing": {"domainStrategy":"%s","rules":[\n' "$domain_strategy"
 		printf '    {"type":"field","inboundTag":[%s],"outboundTag":"proxy"},\n' "$proxy_inbounds"
