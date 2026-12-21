@@ -35,4 +35,9 @@ desktop.ini
 # Local logs and test output.
 *.log
 /tmp/
+/.tmp/
 /test-output/
+
+# Generated package audit reports and local scratch material.
+/reports/
+/_speedtest/

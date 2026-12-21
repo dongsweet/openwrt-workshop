@@ -51,6 +51,41 @@ echo "src-link openwrt-workshop /absolute/path/to/openwrt-workshop/packages" \
 	>> /path/to/buildroot/feeds.conf
 ```
 
+## Tooling
+
+`tools/pkg_audit.py` inventories every directory under `packages/` and reports
+release-hygiene problems: missing metadata, install rules that reference files
+the tree does not contain, files under shipped trees that never reach the
+device, LuCI menu entries pointing at absent views, UCI configs missing from
+`conffiles`, oversized binaries, and look-alike credentials.
+
+```sh
+python3 tools/pkg_audit.py            # writes reports/pkg-audit.{json,md}
+python3 tools/test_pkg_audit.py -v    # standard library only, no pytest needed
+```
+
+The audit exits non-zero when it finds an error, so it can gate CI. Its parser
+understands both Makefile dialects used here: plain `BuildPackage` packages and
+LuCI packages that delegate installation to `luci.mk`.
+
+`tools/dep_graph.py` builds on the same parser to check the packages
+*against each other*. It collects every installable name, resolves
+dependencies inside the feed, and reports unknown external dependencies,
+dependency cycles (including directories whose subpackages depend on each
+other the wrong way), unsatisfiable conditional dependencies, and names claimed
+by two directories. It prints a build order with cycles collapsed into single
+units, so the output is a usable `make` sequence.
+
+```sh
+python3 tools/dep_graph.py            # writes reports/dep-graph.{json,md}
+python3 tools/test_dep_graph.py -v    # standard library only, no pytest needed
+```
+
+External dependencies that a different OpenWrt feed legitimately provides are
+listed in `tools/external-packages.txt`, so the report stays focused on names
+nothing supplies. Both tools are standard library only.
+
+
 ## Tests
 
 The v2rayB tests are package-local and can run from a Linux shell:

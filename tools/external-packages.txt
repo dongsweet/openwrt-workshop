@@ -1,0 +1,26 @@
+# Packages this feed depends on that are provided by an OpenWrt feed other than
+# this repository. One name per line, `#` starts a comment.
+#
+# Keep this list honest: an entry here is an assertion that the package is
+# published by a feed the build will have. A dependency that appears in
+# reports/dep-graph.md as an unknown external is either a typo or a package that
+# must be added to this feed.
+#
+# --- third-party / feeds/packages -------------------------------------------
+bind-dig
+coreutils-base64
+curl
+iptables-mod-nat-extra
+iptables-mod-tproxy
+kmod-ipt-tproxy
+mosdns
+nftables-json
+rpcd-mod-ucode
+sqlite3-cli
+ucode
+ucode-mod-fs
+
+# --- proxy cores: published by external package feeds ----------------------
+frpc
+v2ray-core
+xray-core
