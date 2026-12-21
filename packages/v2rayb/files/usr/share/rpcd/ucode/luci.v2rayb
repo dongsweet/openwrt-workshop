@@ -428,6 +428,8 @@ const methods = {
 					probe_enabled: '' + profile.probe_enabled,
 					probe_port: '' + profile.probe_port,
 					force_proxy_domains: '' + (profile.force_proxy_domains ?? ''),
+					domain_strategy: '' + (profile.domain_strategy ?? 'IPIfNonMatch'),
+					apnic_enabled: '' + (profile.apnic_enabled ?? '1'),
 					engine: '' + profile.engine
 				}
 			};

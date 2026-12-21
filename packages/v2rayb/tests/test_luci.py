@@ -327,6 +327,8 @@ def main():
     assert "field(_('Force proxy domains'), forceProxyDomains" in view_source
     assert "force_proxy_domains: forcedDomains" in view_source
     assert "force_proxy_domains: '' + (profile.force_proxy_domains ?? '')" in rpc_source
+    assert "domain_strategy: '' + (profile.domain_strategy ?? 'IPIfNonMatch')" in rpc_source
+    assert "apnic_enabled: '' + (profile.apnic_enabled ?? '1')" in rpc_source
     assert "let fields = {};" not in rpc_source
     assert "Force proxy domains require V2Ray DNS as the dnsmasq default" in rpc_source
     assert "force proxy domains require V2Ray DNS as the dnsmasq default" in ctl_source
