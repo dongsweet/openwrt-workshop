@@ -1896,10 +1896,16 @@ cmd_render_v2ray() {
 		printf '  "outbounds": [{"tag":"proxy","protocol":"%s",%s},\n' "$protocol" "$data_body"
 		printf '%s\n' '    {"tag":"direct","protocol":"freedom","settings":{}},'
 		printf '%s\n' '    {"tag":"blocked","protocol":"blackhole","settings":{}}],'
+		dns_route_rule=""
 		if [ "$domain_strategy" = IPOnDemand ]; then
-			printf '  "dns": {"servers": ["%s"]},\n' "$(endpoint_to_addr "$direct_dns")"
+			engine_dns_server="$(xray_dns_server "$direct_dns")" || die "invalid engine DNS endpoint: $direct_dns"
+			printf '  "dns": {"servers": [%s], "tag": "dns-bootstrap"},\n' "$engine_dns_server"
+			dns_route_rule='    {"type":"field","inboundTag":["dns-bootstrap"],"outboundTag":"direct"},'
 		fi
 		printf '  "routing": {"domainStrategy":"%s","rules":[\n' "$domain_strategy"
+		if [ -n "$dns_route_rule" ]; then
+			printf '%s\n' "$dns_route_rule"
+		fi
 		printf '    {"type":"field","inboundTag":[%s],"outboundTag":"proxy"},\n' "$proxy_inbounds"
 		if [ -n "$force_domains" ]; then
 			force_route_domains="$(printf '%s\n' "$force_domains" | sed 's/,/","full:/g')"
@@ -1922,6 +1928,37 @@ endpoint_to_addr() {
 		*://*) printf '%s\n' "$value" ;;
 		*) printf 'udp://%s\n' "$value" ;;
 	esac
+}
+
+xray_dns_server() {
+	# Xray parses a bare host:port string as a URL and rejects the colon.
+	# Its udp:// URL form also resolves the URL itself as a domain in this
+	# version, adding a DNS timeout per query. Use an explicit server object.
+	value="$1"
+	case "$value" in
+		\[*\]:*)
+			host="${value%:*}"
+			host="${host#\[}"
+			host="${host%\]}"
+			port="${value##*:}"
+			;;
+		*:*)
+			host="${value%:*}"
+			port="${value##*:}"
+			;;
+		*)
+			host="$value"
+			port=53
+			;;
+	esac
+	case "$host" in
+		''|*[!A-Za-z0-9.:-]*) return 1 ;;
+	esac
+	case "$port" in
+		''|*[!0-9]*) return 1 ;;
+	esac
+	[ "$port" -ge 1 ] 2>/dev/null && [ "$port" -le 65535 ] 2>/dev/null || return 1
+	printf '{"address":"%s","port":%s}' "$host" "$port"
 }
 
 hash_port_addr() {
