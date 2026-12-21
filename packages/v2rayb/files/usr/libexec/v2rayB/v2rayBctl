@@ -1903,7 +1903,7 @@ cmd_render_v2ray() {
 			# not the direct upstream (which may return polluted answers and
 			# would also drop traffic into the direct route).
 			if [ "$use_v2ray_dns" = 1 ]; then
-				engine_dns_server='{"address":"127.0.0.1","port":5353}'
+				engine_dns_server='{"address":"8.8.8.8","port":53}'
 				engine_dns_outbound=proxy
 			else
 				engine_dns_server="$(xray_dns_server "$direct_dns")" || die "invalid engine DNS endpoint: $direct_dns"

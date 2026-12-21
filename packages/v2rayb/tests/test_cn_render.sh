@@ -43,7 +43,7 @@ awk '
 "$ctl" apply-draft
 "$ctl" render-all
 grep -q '"domainStrategy":"IPOnDemand"' "$TEST_DIR/runtime/active/v2ray.json"
-grep -q '"dns": {"servers": \[{"address":"127.0.0.1","port":5353}\], "tag": "dns-bootstrap"}' "$TEST_DIR/runtime/active/v2ray.json"
+grep -q '"dns": {"servers": \[{"address":"8.8.8.8","port":53}\], "tag": "dns-bootstrap"}' "$TEST_DIR/runtime/active/v2ray.json"
 grep -q '{"type":"field","inboundTag":\["dns-bootstrap"\],"outboundTag":"proxy"}' "$TEST_DIR/runtime/active/v2ray.json"
 grep -q '1.0.1.0-1.0.1.255' "$nft_file"
 "$ctl" set-profile-policy 1 223.5.5.5:5353 '80,443,8080,8443' 1 0 1 'xn--ngstr-lra8j.com' '' 0 12345 1 12346 '' IPOnDemand 1 >/dev/null
